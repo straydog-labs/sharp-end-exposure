@@ -18390,12 +18390,14 @@ function trainHangRepButtonsHtml(b, set, si){
 // ═══════════════════════════════════════════════════════
 var _trainProgressionState = { sessionId: null, data: null, failed: false };
 var _trainProgressionNoteText = {};
+var _trainProgressionSlots = {};
 
 function ensureTrainProgressionLoaded(){
   if(!trainSessionState || !window._authUser) return;
   var sid = trainSessionState.id;
   if(_trainProgressionState.sessionId === sid) return;
   _trainProgressionState = { sessionId: sid, data: null, failed: false };
+  _trainProgressionSlots = {};
   var userId = window._authUser.id;
   var params = 'select=id,started_at,blocks&user_id=eq.' + encodeURIComponent(userId) + '&order=started_at.desc&limit=20';
   (async function(){
@@ -18404,8 +18406,20 @@ function ensureTrainProgressionLoaded(){
     if(_trainProgressionState.sessionId !== sid) return; // a newer session opened meanwhile
     _trainProgressionState.data = Array.isArray(rows) ? rows : [];
     _trainProgressionState.failed = !ok;
-    if(trainSessionState && trainSessionState.id === sid) renderTrainSessionBuilder();
+    // Patch only the progression-line containers already in the DOM — never a
+    // full renderTrainSessionBuilder() re-render, which would also touch live
+    // inputs/textareas and restart the draft-autosave debounce timer.
+    repaintTrainProgressionSlots();
   })();
+}
+
+function repaintTrainProgressionSlots(){
+  Object.keys(_trainProgressionSlots).forEach(function(slotId){
+    var el = document.getElementById(slotId);
+    if(!el){ delete _trainProgressionSlots[slotId]; return; }
+    var k = _trainProgressionSlots[slotId];
+    el.innerHTML = trainProgressionLineInnerHtml(k.blockShape, k.exerciseKey, k.protocolKey, k.rowPrefix);
+  });
 }
 
 function trainTruncateText(text, n){
@@ -18526,9 +18540,9 @@ function toggleTrainProgressionNote(elId){
   el.setAttribute('data-expanded', expanded ? '0' : '1');
 }
 
-// The read-only block under one exercise row: "Last: ...", a streak line
+// The read-only content for one exercise row: "Last: ...", a streak line
 // when the last 2+ sessions share the same load, and up to 2 recent notes.
-function trainProgressionLineHtml(blockShape, exerciseKey, protocolKey, rowPrefix){
+function trainProgressionLineInnerHtml(blockShape, exerciseKey, protocolKey, rowPrefix){
   if(!window._authUser || !trainTextNonEmpty(exerciseKey)) return '';
   if(!_trainProgressionState.data || _trainProgressionState.failed) return ''; // still loading, or the fetch failed — show nothing, no error
   var matches = trainExerciseHistory(blockShape, exerciseKey, protocolKey);
@@ -18549,6 +18563,18 @@ function trainProgressionLineHtml(blockShape, exerciseKey, protocolKey, rowPrefi
   var noteMatches = matches.filter(function(m){ return trainTextNonEmpty(m.note); }).slice(0, 2);
   noteMatches.forEach(function(m, idx){ html += trainProgressionNoteRowHtml(m, idx, rowPrefix); });
   return html;
+}
+
+// A stable wrapper around the content above, registered in _trainProgressionSlots
+// so a later background fetch can patch just this element's innerHTML in place
+// (see repaintTrainProgressionSlots) instead of re-rendering the whole builder.
+function trainProgressionLineHtml(blockShape, exerciseKey, protocolKey, rowPrefix){
+  if(!window._authUser || !trainTextNonEmpty(exerciseKey)) return '';
+  var slotId = rowPrefix + '-progslot';
+  _trainProgressionSlots[slotId] = { blockShape: blockShape, exerciseKey: exerciseKey, protocolKey: protocolKey, rowPrefix: rowPrefix };
+  return '<div id="' + slotId + '" class="train-progression-slot">'
+    + trainProgressionLineInnerHtml(blockShape, exerciseKey, protocolKey, rowPrefix)
+    + '</div>';
 }
 
 function trainHangCompactRowsHtml(b, sets){
