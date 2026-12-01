@@ -1248,6 +1248,11 @@ button.home-week-dot{cursor:pointer;-webkit-tap-highlight-color:transparent;}
   padding:0;
   -webkit-tap-highlight-color:transparent;
 }
+.train-progression-line{font-size:12px;color:var(--muted2);margin-top:2px;line-height:1.4;}
+.train-progression-first{font-style:italic;}
+.train-progression-streak{color:var(--accent);}
+.train-progression-note{font-size:12px;color:var(--muted2);margin-top:2px;line-height:1.4;overflow-wrap:anywhere;}
+.train-progression-note-trunc{cursor:pointer;}
 .train-note-preview{
   min-height:120px;
   background:var(--bg);
@@ -6439,7 +6444,7 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
 // ═══════════════════════════════════════════════════════
 
 // ── SUPABASE CONFIG ──────────────────────────────────
-var app_version = 'index347'; // keep in sync with APP_VERSION in sw.js
+var app_version = 'index348'; // keep in sync with APP_VERSION in sw.js
 var WK_LS_KEY = 'see_wk';
 function isWkOn(){
   // Everyone gets the new builder and the awareness prompt. URL params are ignored.
@@ -17163,10 +17168,11 @@ function wkRenderCircuitBody(b, compact){
   }
   var exHtml;
   if(compact){
-    exHtml = (b.exercises || []).map(function(ex){
+    exHtml = (b.exercises || []).map(function(ex, idx){
       ex = ex || {};
       var bits = [ex.name, ex.weight, ex.reps].filter(function(x){ return trainTextNonEmpty(x); });
-      return '<div style="font-size:13px;color:var(--text);margin-top:4px;">'+escTrainHtml(bits.join(' · ') || 'Exercise')+'</div>';
+      return '<div style="font-size:13px;color:var(--text);margin-top:4px;">'+escTrainHtml(bits.join(' · ') || 'Exercise')+'</div>'
+        + trainProgressionLineHtml('circuit', ex.name, ex.reps, b.id + '-ex' + idx);
     }).join('')
       + (trainTextNonEmpty(b.notes) ? '<div class="train-note-preview">'+renderTrainNotePreview(b.notes)+'</div>' : '');
   } else {
@@ -17176,7 +17182,8 @@ function wkRenderCircuitBody(b, compact){
           + '<input id="tb-'+b.id+'-ex'+idx+'-name" value="'+escTrainHtml(ex.name||'')+'" placeholder="Exercise" style="min-width:0;width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:10px;font-family:inherit;font-size:13px;">'
           + '<input id="tb-'+b.id+'-ex'+idx+'-wt" value="'+escTrainHtml(ex.weight||'')+'" placeholder="Weight" style="min-width:0;width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:10px;font-family:inherit;font-size:13px;">'
           + '<input id="tb-'+b.id+'-ex'+idx+'-reps" value="'+escTrainHtml(ex.reps||'')+'" placeholder="Reps" style="min-width:0;width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:10px;font-family:inherit;font-size:13px;">'
-          + '</div>';
+          + '</div>'
+          + trainProgressionLineHtml('circuit', ex.name, ex.reps, b.id + '-ex' + idx);
       }).join('')
       + trainBlockNoteField('tb-'+b.id+'-cnotes', 'Block notes', b.notes||'');
   }
@@ -18374,7 +18381,206 @@ function trainHangRepButtonsHtml(b, set, si){
     return '<button type="button" class="wk-hang-rep" data-hang-rep="'+state+'" onclick="trainToggleRep(\''+b.id+'\','+si+','+i+')" style="border:1px solid '+col+';color:'+col+';">'+(i+1)+'</button>';
   }).join('') + '</span>';
 }
+// ═══════════════════════════════════════════════════════
+// PROGRESSION HISTORY — read-only "last time" / streak / notes
+// recall for Hangboard (rep_pass_fail) and Strength (circuit)
+// blocks. EMOM is excluded: no EMOM shape in this app ever
+// carries a weight/load field, so the brief's "only if it has
+// a weight or load" condition never applies to EMOM today.
+// ═══════════════════════════════════════════════════════
+var _trainProgressionState = { sessionId: null, data: null, failed: false };
+var _trainProgressionNoteText = {};
+var _trainProgressionSlots = {};
+
+function ensureTrainProgressionLoaded(){
+  if(!trainSessionState || !window._authUser) return;
+  var sid = trainSessionState.id;
+  if(_trainProgressionState.sessionId === sid) return;
+  _trainProgressionState = { sessionId: sid, data: null, failed: false };
+  _trainProgressionSlots = {};
+  var userId = window._authUser.id;
+  var params = 'select=id,started_at,blocks&user_id=eq.' + encodeURIComponent(userId) + '&order=started_at.desc&limit=20';
+  (async function(){
+    var rows = await sbS('training_sessions', params); // sbS never throws; failures resolve to []
+    var ok = sbSWasOk('training_sessions', params);
+    if(_trainProgressionState.sessionId !== sid) return; // a newer session opened meanwhile
+    _trainProgressionState.data = Array.isArray(rows) ? rows : [];
+    _trainProgressionState.failed = !ok;
+    // Patch only the progression-line containers already in the DOM — never a
+    // full renderTrainSessionBuilder() re-render, which would also touch live
+    // inputs/textareas and restart the draft-autosave debounce timer.
+    repaintTrainProgressionSlots();
+  })();
+}
+
+function repaintTrainProgressionSlots(){
+  Object.keys(_trainProgressionSlots).forEach(function(slotId){
+    var el = document.getElementById(slotId);
+    if(!el){ delete _trainProgressionSlots[slotId]; return; }
+    var k = _trainProgressionSlots[slotId];
+    el.innerHTML = trainProgressionLineInnerHtml(k.blockShape, k.exerciseKey, k.protocolKey, k.rowPrefix);
+  });
+}
+
+function trainTruncateText(text, n){
+  text = String(text || '');
+  if(text.length <= n) return text;
+  return text.slice(0, n).replace(/\s+\S*$/, '') + '…';
+}
+
+function trainProgressionDateLabel(dateStr){
+  if(!dateStr) return '';
+  var d = new Date(dateStr);
+  if(isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function trainProgressionOrdinal(n){
+  var suf = ['th', 'st', 'nd', 'rd'], v = n % 100;
+  return n + (suf[(v - 20) % 10] || suf[v] || suf[0]);
+}
+
+// One occurrence per exercise row inside a single historical block.
+function trainExerciseOccurrencesForBlock(block){
+  if(!block) return [];
+  if(block.shape === 'rep_pass_fail'){
+    var sets = Array.isArray(block.sets) ? block.sets : [];
+    var onVal = (block.on_sec == null || block.on_sec === '') ? '' : String(block.on_sec);
+    var offVal = (block.off_sec == null || block.off_sec === '') ? '' : String(block.off_sec);
+    return sets.map(function(set){
+      var reps = Array.isArray(set && set.reps) ? set.reps : [];
+      return {
+        exerciseKey: trainHangEffectiveGrip(block, set),
+        protocolKey: onVal + '/' + offVal,
+        load: trainHangEffectiveLoad(block, set),
+        done: reps.some(function(r){ return r && (r.ok === true || r.ok === false); }),
+        unitDone: reps.filter(function(r){ return r && r.ok === true; }).length,
+        unitTotal: reps.length,
+        unit: 'reps',
+        note: block.progression_note || ''
+      };
+    });
+  }
+  if(block.shape === 'circuit'){
+    var exs = Array.isArray(block.exercises) ? block.exercises : [];
+    var rc = Array.isArray(block.round_complete) ? block.round_complete : [];
+    var roundsDone = rc.filter(Boolean).length;
+    var roundsTotal = rc.length || (Number(block.rounds) || 0);
+    var anyRoundDone = roundsDone > 0;
+    return exs.map(function(ex){
+      ex = ex || {};
+      return {
+        exerciseKey: ex.name || '',
+        protocolKey: ex.reps || '',
+        load: ex.weight || '',
+        done: anyRoundDone,
+        unitDone: roundsDone,
+        unitTotal: roundsTotal,
+        unit: 'rounds',
+        note: block.notes || ''
+      };
+    });
+  }
+  return []; // EMOM and other shapes: no weight/load tracked, so no progression history
+}
+
+// Most-recent-first list of completed matches for one exercise, across the
+// athlete's last ~20 finished sessions (training_sessions rows already carry
+// the full saved blocks[] JSON — see saveTrainSession()).
+function trainExerciseHistory(blockShape, exerciseKey, protocolKey){
+  if(!trainTextNonEmpty(exerciseKey)) return [];
+  var sessions = (_trainProgressionState && _trainProgressionState.data) || [];
+  var currentId = trainSessionState && trainSessionState.id;
+  var out = [];
+  for(var i = 0; i < sessions.length; i++){
+    var sess = sessions[i];
+    if(!sess || sess.id === currentId) continue;
+    var blocks = Array.isArray(sess.blocks) ? sess.blocks : [];
+    var hit = null;
+    for(var j = 0; j < blocks.length && !hit; j++){
+      var b = blocks[j];
+      if(!b || b.shape !== blockShape) continue;
+      var occ = trainExerciseOccurrencesForBlock(b);
+      for(var k = 0; k < occ.length; k++){
+        if(occ[k].exerciseKey === exerciseKey && occ[k].protocolKey === protocolKey && occ[k].done){ hit = occ[k]; break; }
+      }
+    }
+    if(hit) out.push({ date: sess.started_at, load: hit.load, unitDone: hit.unitDone, unitTotal: hit.unitTotal, unit: hit.unit, note: hit.note });
+  }
+  return out;
+}
+
+function trainProgressionLastLineText(m){
+  var bits = [];
+  if(trainTextNonEmpty(m.load)) bits.push(m.load);
+  bits.push(m.unitDone + ' of ' + m.unitTotal + ' ' + m.unit);
+  var d = trainProgressionDateLabel(m.date);
+  if(d) bits.push(d);
+  return 'Last: ' + bits.join(', ');
+}
+
+function trainProgressionNoteRowHtml(m, idx, rowPrefix){
+  var dateLabel = trainProgressionDateLabel(m.date);
+  var full = (dateLabel ? dateLabel + ': ' : '') + String(m.note || '');
+  var short = trainTruncateText(full, 70);
+  var elId = rowPrefix + '-prognote' + idx;
+  _trainProgressionNoteText[elId] = { short: short, full: full };
+  var truncated = short !== full;
+  return '<div class="train-progression-note' + (truncated ? ' train-progression-note-trunc' : '') + '" id="' + elId + '"'
+    + (truncated ? ' onclick="toggleTrainProgressionNote(\'' + elId + '\')" role="button" tabindex="0"' : '')
+    + '>' + escTrainHtml(short) + '</div>';
+}
+
+function toggleTrainProgressionNote(elId){
+  var entry = _trainProgressionNoteText[elId];
+  var el = document.getElementById(elId);
+  if(!entry || !el) return;
+  var expanded = el.getAttribute('data-expanded') === '1';
+  el.textContent = expanded ? entry.short : entry.full;
+  el.setAttribute('data-expanded', expanded ? '0' : '1');
+}
+
+// The read-only content for one exercise row: "Last: ...", a streak line
+// when the last 2+ sessions share the same load, and up to 2 recent notes.
+function trainProgressionLineInnerHtml(blockShape, exerciseKey, protocolKey, rowPrefix){
+  if(!window._authUser || !trainTextNonEmpty(exerciseKey)) return '';
+  if(!_trainProgressionState.data || _trainProgressionState.failed) return ''; // still loading, or the fetch failed — show nothing, no error
+  var matches = trainExerciseHistory(blockShape, exerciseKey, protocolKey);
+  if(!matches.length){
+    return '<div class="train-progression-line train-progression-first">First time</div>';
+  }
+  var last = matches[0];
+  var html = '<div class="train-progression-line">' + escTrainHtml(trainProgressionLastLineText(last)) + '</div>';
+  var streak = 1;
+  for(var i = 1; i < matches.length; i++){
+    if(matches[i].load === last.load) streak++; else break;
+  }
+  if(streak > 1){
+    html += '<div class="train-progression-line train-progression-streak">'
+      + escTrainHtml(trainProgressionOrdinal(streak) + ' session at ' + (trainTextNonEmpty(last.load) ? last.load : 'this load'))
+      + '</div>';
+  }
+  var noteMatches = matches.filter(function(m){ return trainTextNonEmpty(m.note); }).slice(0, 2);
+  noteMatches.forEach(function(m, idx){ html += trainProgressionNoteRowHtml(m, idx, rowPrefix); });
+  return html;
+}
+
+// A stable wrapper around the content above, registered in _trainProgressionSlots
+// so a later background fetch can patch just this element's innerHTML in place
+// (see repaintTrainProgressionSlots) instead of re-rendering the whole builder.
+function trainProgressionLineHtml(blockShape, exerciseKey, protocolKey, rowPrefix){
+  if(!window._authUser || !trainTextNonEmpty(exerciseKey)) return '';
+  var slotId = rowPrefix + '-progslot';
+  _trainProgressionSlots[slotId] = { blockShape: blockShape, exerciseKey: exerciseKey, protocolKey: protocolKey, rowPrefix: rowPrefix };
+  return '<div id="' + slotId + '" class="train-progression-slot">'
+    + trainProgressionLineInnerHtml(blockShape, exerciseKey, protocolKey, rowPrefix)
+    + '</div>';
+}
+
 function trainHangCompactRowsHtml(b, sets){
+  var onVal = (b.on_sec == null || b.on_sec === '') ? '' : String(b.on_sec);
+  var offVal = (b.off_sec == null || b.off_sec === '') ? '' : String(b.off_sec);
+  var protocolKey = onVal + '/' + offVal;
   return sets.map(function(set, si){
     var grip = trainHangEffectiveGrip(b, set);
     var load = trainHangEffectiveLoad(b, set);
@@ -18388,7 +18594,8 @@ function trainHangCompactRowsHtml(b, sets){
       + '<span class="wk-hang-compact-main">'+escTrainHtml(bits.join(' · '))+'</span>'
       + trainHangRepButtonsHtml(b, set, si)
       + '<span class="wk-hang-compact-status">'+escTrainHtml(trainHangRepStatus(set))+'</span>'
-      + '</div>';
+      + '</div>'
+      + trainProgressionLineHtml('rep_pass_fail', grip, protocolKey, b.id + '-hs' + si);
   }).join('');
 }
 function wkRenderHangboardBody(b){
@@ -18463,7 +18670,9 @@ function wkRenderHangboardBody(b){
       + '<button type="button" class="train-add-affordance" onclick="trainHangSameSet(\''+b.id+'\','+si+')"'+(sets.length >= 8 ? ' disabled' : '')+'>+ Same set again</button>'
       + '<button type="button" class="train-add-affordance" onclick="trainHangNewSet(\''+b.id+'\','+si+')"'+(sets.length >= 8 ? ' disabled' : '')+'>+ New set</button>'
       + '<button type="button" class="wk-round-remove'+(removeArmed ? ' armed' : '')+'" onclick="trainHangRemoveSet(\''+b.id+'\','+si+')"'+(sets.length <= 1 ? ' disabled' : '')+'>'+(removeArmed ? 'Confirm remove set' : 'Remove set')+'</button>'
-      + '</div></div>';
+      + '</div>'
+      + trainProgressionLineHtml('rep_pass_fail', trainHangEffectiveGrip(b, set), onVal + '/' + offVal, b.id + '-hs' + si)
+      + '</div>';
   });
   html += trainBlockNoteField('tb-'+b.id+'-prog', 'Progression rule', b.progression_note||'')
     + attemptSummaryReadOnly(b);
@@ -19457,6 +19666,7 @@ function renderTrainSessionBuilder(){
   }
   wkAdaptSessionBlocks();
   wkEnsureTrainMenu();
+  ensureTrainProgressionLoaded();
   var title = document.getElementById('train-sess-title');
   var eye = document.getElementById('train-sess-eyebrow');
   if(title && document.activeElement !== title) title.value = trainSessionState.title || '';
