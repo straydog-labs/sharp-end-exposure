@@ -11,8 +11,8 @@ const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 const dash = readFileSync(join(root, 'coach-dashboard.html'), 'utf8');
 
 assert.strictEqual(index, staging, 'index.html and index-staging.html must match');
-assert.ok(/var app_version = 'index347'/.test(index));
-assert.ok(/APP_VERSION = 'index347'/.test(sw));
+assert.ok(/var app_version = 'index348'/.test(index));
+assert.ok(/APP_VERSION = 'index348'/.test(sw));
 assert.ok(!/see-guide-site/.test(index));
 assert.ok(!/see-guide-site/.test(dash));
 
