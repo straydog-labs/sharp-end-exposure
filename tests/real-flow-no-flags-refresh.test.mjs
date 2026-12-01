@@ -278,7 +278,7 @@ try{
     });
     assert.strictEqual(mid.reloads, 0, 'mid-flow does not reload');
     assert.strictEqual(mid.hidden, false);
-    assert.strictEqual(mid.text, 'Update ready · Refresh');
+    assert.strictEqual(mid.text, 'Update');
     assert.strictEqual(mid.later, 'Later');
     assert.ok(mid.refreshH >= 44 && mid.laterH >= 44, '44px hit area ' + mid.refreshH + '/' + mid.laterH);
     assert.strictEqual(mid.coversSave, false, 'banner does not cover Save');
@@ -338,7 +338,8 @@ try{
   assert.ok(/skipWaiting\(/.test(sw) && /clients\.claim\(/.test(sw));
   assert.ok(/updateViaCache:\s*'none'/.test(index));
   assert.ok(/SEE_SW_UPDATE_MIN_MS = 600000/.test(index));
-  assert.ok(/Update ready · Refresh/.test(index));
+  assert.ok(/New version available\./.test(index));
+  assert.ok(/id="see-update-refresh"[^>]*>Update</.test(index));
   assert.ok(/id="see-update-banner"/.test(index));
   console.log('real-flow-no-flags-refresh: ok');
 } finally {

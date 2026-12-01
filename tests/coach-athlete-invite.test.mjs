@@ -255,7 +255,7 @@ assert.ok(/invite'\) !== 'open'|invite' !== 'open'/.test(
 ));
 
 assert.strictEqual(index, staging, 'index.html and index-staging.html must match');
-assert.ok(/var app_version = 'index346'/.test(index));
-assert.ok(/APP_VERSION = 'index346'/.test(sw));
+assert.ok(/var app_version = 'index347'/.test(index));
+assert.ok(/APP_VERSION = 'index347'/.test(sw));
 
 console.log('coach-athlete-invite tests: ok');
