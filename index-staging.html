@@ -1653,10 +1653,15 @@ button.home-week-dot{cursor:pointer;-webkit-tap-highlight-color:transparent;}
 .see-sys-banner .see-sys-banner-msg{flex:1;font-size:13px;font-weight:600;color:var(--text);line-height:1.35;text-align:left;}
 .see-sys-banner button{background:var(--accent);border:none;border-radius:8px;color:#fff;font-family:'Space Grotesk',sans-serif;font-size:12px;font-weight:700;padding:8px 10px;cursor:pointer;white-space:nowrap;}
 .see-sys-banner button.see-sys-banner-secondary{background:var(--surface2);border:1px solid var(--border);color:var(--text);}
-.see-update-banner{position:fixed;left:12px;right:12px;bottom:calc(8px + env(safe-area-inset-bottom, 0px));z-index:80;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:8px;display:flex;align-items:center;gap:8px;box-shadow:0 8px 24px rgba(0,0,0,.28);}
+.see-update-banner{position:fixed;left:12px;right:12px;bottom:calc(8px + env(safe-area-inset-bottom, 0px));z-index:80;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 8px 8px;display:flex;flex-direction:column;gap:8px;box-shadow:0 8px 24px rgba(0,0,0,.28);}
 .see-update-banner[hidden]{display:none !important;}
+.see-update-banner-text{font-size:13px;font-weight:600;color:var(--text);padding:0 4px;}
+.see-update-banner-error{display:block;margin-top:4px;font-size:12px;font-weight:600;color:#ff6b6b;}
+.see-update-banner-error[hidden]{display:none;}
+.see-update-banner-actions{display:flex;align-items:center;gap:8px;}
 .see-update-banner button{min-height:44px;min-width:44px;border-radius:8px;font-family:'Space Grotesk',sans-serif;font-size:14px;font-weight:700;cursor:pointer;-webkit-tap-highlight-color:transparent;}
 .see-update-refresh{flex:1;background:var(--accent);border:none;color:#fff;padding:0 12px;}
+.see-update-refresh[disabled]{opacity:.6;cursor:default;}
 .see-update-later{background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:0 12px;}
 html.see-update-open #screen-train-session.active .content{padding-bottom:128px;}
 .train-draft-card{margin:0 0 12px;background:var(--surface);border:1px solid var(--accent);border-radius:var(--r-xl);padding:14px 16px;}
@@ -1827,8 +1832,14 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
   </div>
 </div>
 <div id="see-update-banner" class="see-update-banner" hidden>
-  <button type="button" id="see-update-refresh" class="see-update-refresh" onclick="seeReloadForUpdate()">Update ready · Refresh</button>
-  <button type="button" id="see-update-later" class="see-update-later" onclick="dismissSeeUpdateLater()">Later</button>
+  <div class="see-update-banner-text">
+    <span id="see-update-banner-msg">New version available.</span>
+    <span id="see-update-banner-error" class="see-update-banner-error" hidden></span>
+  </div>
+  <div class="see-update-banner-actions">
+    <button type="button" id="see-update-refresh" class="see-update-refresh" onclick="seeHandleUpdateTap()">Update</button>
+    <button type="button" id="see-update-later" class="see-update-later" onclick="dismissSeeUpdateLater()">Later</button>
+  </div>
 </div>
 <div id="sync-banner" class="see-sys-banner" hidden>
   <button type="button" id="sync-banner-msg" class="see-sys-banner-msg" onclick="retryOfflineQueue()" style="background:none;border:none;padding:0;color:inherit;font:inherit;text-align:left;cursor:pointer;">Climbs pending sync. Tap to retry.</button>
@@ -3895,6 +3906,8 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
         </a>
       </div>
     </div>
+
+    <div id="see-build-version" style="text-align:center;font-size:11px;color:var(--muted2);padding:14px 0 4px;"></div>
 
   </div>
 </div>
@@ -6426,7 +6439,7 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
 // ═══════════════════════════════════════════════════════
 
 // ── SUPABASE CONFIG ──────────────────────────────────
-var app_version = 'index346'; // keep in sync with APP_VERSION in sw.js
+var app_version = 'index347'; // keep in sync with APP_VERSION in sw.js
 var WK_LS_KEY = 'see_wk';
 function isWkOn(){
   // Everyone gets the new builder and the awareness prompt. URL params are ignored.
@@ -18708,12 +18721,12 @@ function pushTrainDraftToServer(envelope){
   var assignmentId = st.source_assignment_id || st.assignment_id || '';
   var userId = String(envelope.user_id || window._authUser.id);
   if(trainDraftHasPendingDelete(userId)){
-    deleteTrainDraftOnServer(userId).then(function(ok){
-      if(ok && rev === _trainDraftServerRev) pushTrainDraftToServer(envelope);
-    }).catch(function(){});
-    return;
+    return deleteTrainDraftOnServer(userId).then(function(ok){
+      if(ok && rev === _trainDraftServerRev) return pushTrainDraftToServer(envelope);
+      return false;
+    }).catch(function(){ return false; });
   }
-  fetch(SB_URL + '/rest/v1/training_session_drafts?on_conflict=user_id', {
+  return fetch(SB_URL + '/rest/v1/training_session_drafts?on_conflict=user_id', {
     method: 'POST',
     headers: Object.assign({}, getSBHeaders(), { Prefer: 'resolution=merge-duplicates,return=minimal' }),
     body: JSON.stringify({
@@ -18729,10 +18742,11 @@ function pushTrainDraftToServer(envelope){
   }).then(function(res){
     if(rev !== _trainDraftServerRev){
       deleteTrainDraftOnServer(userId);
-      return;
+      return true;
     }
-    if(res && res.ok) stampTrainDraftServerSynced(userId, savedAt);
-  }).catch(function(){});
+    if(res && res.ok){ stampTrainDraftServerSynced(userId, savedAt); return true; }
+    return false;
+  }).catch(function(){ return false; });
 }
 function trainDraftFromServerRow(row){
   if(!row) return null;
@@ -19011,11 +19025,11 @@ function captureTrainDraftBaseline(){
 }
 
 function flushTrainUserDraft(){
-  if(!_trainDraftDirty || !trainSessionState) return;
+  if(!_trainDraftDirty || !trainSessionState) return Promise.resolve(true);
   var userId = trainDraftUserId();
-  if(!userId) return;
+  if(!userId) return Promise.resolve(false);
   var snap = null;
-  try{ snap = JSON.parse(JSON.stringify(trainSessionState)); }catch(e){ return; }
+  try{ snap = JSON.parse(JSON.stringify(trainSessionState)); }catch(e){ return Promise.resolve(false); }
   var screen = _trainDraftScreen || 'screen-train-session';
   try{
     var active = (document.querySelector('.screen.active') || {}).id;
@@ -19039,11 +19053,25 @@ function flushTrainUserDraft(){
     _trainDraftExplicit = true;
   }
   try{ localStorage.setItem('see_train_draft_' + userId, JSON.stringify(envelope)); }
-  catch(e){ return; }
-  try{ pushTrainDraftToServer(envelope); }catch(e){}
+  catch(e){ return Promise.resolve(false); }
+  var pushPromise;
+  try{ pushPromise = pushTrainDraftToServer(envelope); }catch(e){ pushPromise = false; }
   try{ _trainDraftBaseline = JSON.stringify(trainSessionState); }catch(e){}
   _trainDraftBaselineId = trainSessionState.id;
   _trainDraftDirty = false;
+  return Promise.resolve(pushPromise).then(function(ok){ return ok !== false; });
+}
+
+// Flush the open training draft (local + server) before reloading onto a new
+// build. Resolves false only on a genuine save failure, so the update banner
+// can keep the page open instead of reloading over unsaved work.
+function seeFlushDraftBeforeUpdate(){
+  if(!trainDraftSessionIsOpen() || !trainSessionState) return Promise.resolve(true);
+  try{ syncTrainSessionFieldsFromDom(); }catch(e){}
+  try{ collectTrainBlockFields(); }catch(e){}
+  try{ markTrainDraftIfChanged(); }catch(e){}
+  try{ saveTrainSessionDraft(); }catch(e){}
+  return Promise.resolve().then(function(){ return flushTrainUserDraft(); });
 }
 
 function scheduleTrainDraftSave(){
@@ -32769,6 +32797,12 @@ function seeOnCleanHub(){
   return true;
 }
 
+function paintSeeBuildVersion(){
+  var el = document.getElementById('see-build-version');
+  if(!el) return;
+  el.textContent = 'Build ' + app_version;
+}
+
 function hideSeeUpdateBanner(){
   var el = document.getElementById('see-update-banner');
   if(el) el.hidden = true;
@@ -32781,6 +32815,8 @@ function showSeeUpdateBanner(){
   }catch(e){}
   var el = document.getElementById('see-update-banner');
   if(!el) return;
+  seeSetUpdateBannerError('');
+  seeSetUpdateBannerBusy(false);
   el.hidden = false;
   document.documentElement.classList.add('see-update-open');
   if(typeof syncLogFlowChrome === 'function') syncLogFlowChrome();
@@ -32790,6 +32826,40 @@ function dismissSeeUpdateLater(){
   try{ sessionStorage.setItem(SEE_UPDATE_LATER_KEY, '1'); }catch(e){}
   hideSeeUpdateBanner();
   if(typeof syncLogFlowChrome === 'function') syncLogFlowChrome();
+}
+
+function seeSetUpdateBannerError(msg){
+  var el = document.getElementById('see-update-banner-error');
+  if(!el) return;
+  if(msg){ el.textContent = msg; el.hidden = false; }
+  else { el.textContent = ''; el.hidden = true; }
+}
+
+function seeSetUpdateBannerBusy(busy){
+  var btn = document.getElementById('see-update-refresh');
+  if(!btn) return;
+  btn.disabled = !!busy;
+  btn.textContent = busy ? 'Updating…' : 'Update';
+}
+
+var _seeUpdateTapBusy = false;
+function seeHandleUpdateTap(){
+  if(_seeUpdateTapBusy) return;
+  _seeUpdateTapBusy = true;
+  seeSetUpdateBannerError('');
+  seeSetUpdateBannerBusy(true);
+  Promise.resolve().then(function(){
+    return seeFlushDraftBeforeUpdate();
+  }).then(function(ok){
+    _seeUpdateTapBusy = false;
+    if(ok){ seeReloadForUpdate(); return; }
+    seeSetUpdateBannerBusy(false);
+    seeSetUpdateBannerError('Could not save your session. Check your connection and try again.');
+  }).catch(function(){
+    _seeUpdateTapBusy = false;
+    seeSetUpdateBannerBusy(false);
+    seeSetUpdateBannerError('Could not save your session. Check your connection and try again.');
+  });
 }
 
 function seeReloadForUpdate(){
@@ -32880,6 +32950,7 @@ function registerSEEServiceWorker(){
 }
 if(document.readyState === 'complete') registerSEEServiceWorker();
 else window.addEventListener('load', registerSEEServiceWorker);
+paintSeeBuildVersion();
 
 routeOnLoad();
 syncLogFlowChrome();
