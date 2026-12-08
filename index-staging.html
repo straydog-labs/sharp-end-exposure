@@ -923,6 +923,20 @@ button.home-week-dot{cursor:pointer;-webkit-tap-highlight-color:transparent;}
   text-align:left;
   margin-bottom:16px;
 }
+.log-done-summary-name{
+  font-size:18px;
+  font-weight:700;
+  color:var(--text);
+  line-height:1.3;
+  margin-bottom:6px;
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  overflow:hidden;
+  overflow-wrap:anywhere;
+  word-break:break-word;
+}
+.log-done-summary-name[hidden]{display:none !important;}
 .log-done-summary-grade{
   font-size:22px;
   font-weight:700;
@@ -1457,6 +1471,9 @@ button.home-week-dot{cursor:pointer;-webkit-tap-highlight-color:transparent;}
 /* ── TICK MARK ── */
 .tick-mark{border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;animation:pop .35s cubic-bezier(.34,1.56,.64,1) forwards;}
 @keyframes pop{from{transform:scale(0);opacity:0}to{transform:scale(1);opacity:1}}
+
+.cel-name{font-size:20px;font-weight:700;color:var(--text);line-height:1.3;margin-bottom:4px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;word-break:break-word;}
+.cel-name[hidden]{display:none !important;}
 
 /* ── RESULT BADGES ── */
 .climb-result-badge{font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;padding:6px 14px;border-radius:20px;}
@@ -2631,7 +2648,8 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
       <div style="font-size:11px;color:var(--muted);" id="cel-climb-num"></div>
     </div>
 
-    <!-- ROW 2: GRADE + TERRAIN + RESULT — hero line -->
+    <!-- ROW 2: NAME + GRADE + TERRAIN + RESULT — hero line -->
+    <div class="cel-name" id="cel-name" hidden></div>
     <div class="see-celebrate-rise" style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
       <div style="font-family:'Space Mono',monospace;font-size:32px;font-weight:700;color:var(--text);line-height:1;" id="card-grade-big">—</div>
       <div style="font-size:var(--t-md);color:var(--muted);font-weight:500;" id="card-terrain-big">—</div>
@@ -3333,6 +3351,7 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
     </div>
 
     <div class="insight-card log-done-summary-card">
+      <div class="log-done-summary-name" id="log-done-name" hidden></div>
       <div class="log-done-summary-grade" id="log-done-grade">—</div>
       <div class="log-done-summary-meta" id="log-done-meta">Saved to your history</div>
       <div id="log-done-project-toggle" class="log-project-slot"></div>
@@ -6444,7 +6463,7 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
 // ═══════════════════════════════════════════════════════
 
 // ── SUPABASE CONFIG ──────────────────────────────────
-var app_version = 'index348'; // keep in sync with APP_VERSION in sw.js
+var app_version = 'index349'; // keep in sync with APP_VERSION in sw.js
 var WK_LS_KEY = 'see_wk';
 function isWkOn(){
   // Everyone gets the new builder and the awareness prompt. URL params are ignored.
@@ -9645,6 +9664,7 @@ function populateLogDoneScreen(resetReflection){
   var metaEl = document.getElementById('log-done-meta');
   var noteBtn = document.getElementById('log-done-add-note');
   var panel = document.getElementById('log-reflection-panel');
+  paintLoggedClimbName('log-done-name');
   if(gradeEl) gradeEl.textContent = logState.grade || '—';
   if(metaEl){
     var terrain = logState.terrain || '—';
@@ -10052,6 +10072,7 @@ var _celebrateRendered=false;
 async function renderCelebrate(){
   var shiftEl=document.getElementById('cel-zone-shift');if(shiftEl)shiftEl.style.display='none';
   _celebrateRendered=true;
+  paintLoggedClimbName('cel-name');
   var gradEl=document.getElementById('card-grade-big');
   var terrEl=document.getElementById('card-terrain-big');
   var badgeEl=document.getElementById('card-badge-big');
@@ -11137,6 +11158,31 @@ function climbDisplayNameHtml(name){
     return '<span class="climb-unnamed-flag">Unnamed</span>';
   }
   return escTrainHtml(String(name).trim());
+}
+
+// Just-logged climb name for the celebrate / log-done cards: the exact
+// routeName the Log screen saved (sessions.route_name), falling back to the
+// gym name when the climb itself has no real name, and showing nothing
+// (no placeholder, no gap) when neither exists. Uses textContent, not
+// innerHTML — the name is never rendered as markup.
+function paintLoggedClimbName(elId){
+  var el = document.getElementById(elId);
+  if(!el) return;
+  var name = (logState && logState.routeName) || '';
+  if(!isUnnamedClimbName(name)){
+    el.textContent = String(name).trim();
+    el.hidden = false;
+    return;
+  }
+  var gym = (logDetailsState && logDetailsState.gymName) || '';
+  gym = String(gym).trim();
+  if(gym){
+    el.textContent = gym;
+    el.hidden = false;
+    return;
+  }
+  el.textContent = '';
+  el.hidden = true;
 }
 
 async function trustedSelectedClimbId(routeName, selectedId){
