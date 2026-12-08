@@ -1475,6 +1475,21 @@ button.home-week-dot{cursor:pointer;-webkit-tap-highlight-color:transparent;}
 .cel-name{font-size:20px;font-weight:700;color:var(--text);line-height:1.3;margin-bottom:4px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;word-break:break-word;}
 .cel-name[hidden]{display:none !important;}
 
+.logged-name-slot{width:100%;}
+.logged-name-add{display:inline-block;background:none;border:none;color:var(--accent);font-family:'Space Grotesk',sans-serif;font-size:14px;font-weight:700;padding:0;margin-bottom:4px;cursor:pointer;-webkit-tap-highlight-color:transparent;}
+.logged-name-add[hidden]{display:none !important;}
+.logged-name-gym{font-size:12px;color:var(--muted);margin-bottom:6px;overflow-wrap:anywhere;word-break:break-word;}
+.logged-name-gym[hidden]{display:none !important;}
+.logged-name-input-wrap{margin-bottom:8px;}
+.logged-name-input-wrap[hidden]{display:none !important;}
+.logged-name-input{width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-family:'Space Grotesk',sans-serif;font-size:14px;padding:10px 12px;margin-bottom:6px;}
+.logged-name-input-actions{display:flex;gap:8px;}
+.logged-name-input-actions button{min-height:36px;border-radius:8px;font-family:'Space Grotesk',sans-serif;font-size:13px;font-weight:700;padding:6px 14px;cursor:pointer;-webkit-tap-highlight-color:transparent;}
+.logged-name-save{background:var(--accent);border:none;color:#fff;}
+.logged-name-cancel{background:var(--surface2);border:1px solid var(--border);color:var(--text);}
+.logged-name-error{font-size:12px;font-weight:600;color:#ff6b6b;margin-top:6px;}
+.logged-name-error[hidden]{display:none !important;}
+
 /* ── RESULT BADGES ── */
 .climb-result-badge{font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;padding:6px 14px;border-radius:20px;}
 .badge-sent{background:var(--accent);color:#0f0f0f;}
@@ -2649,7 +2664,19 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
     </div>
 
     <!-- ROW 2: NAME + GRADE + TERRAIN + RESULT — hero line -->
-    <div class="cel-name" id="cel-name" hidden></div>
+    <div class="logged-name-slot" id="cel-name-slot">
+      <div class="cel-name" id="cel-name-text" hidden></div>
+      <button type="button" class="logged-name-add" id="cel-name-add" onclick="openLoggedClimbNameInput('cel')" hidden>+ Add climb name</button>
+      <div class="logged-name-input-wrap" id="cel-name-input-wrap" hidden>
+        <input type="text" class="logged-name-input" id="cel-name-input" placeholder="Name this climb" maxlength="200">
+        <div class="logged-name-input-actions">
+          <button type="button" class="logged-name-save" onclick="saveLoggedClimbName('cel')">Save</button>
+          <button type="button" class="logged-name-cancel" onclick="cancelLoggedClimbNameInput('cel')">Cancel</button>
+        </div>
+        <div class="logged-name-error" id="cel-name-error" hidden></div>
+      </div>
+      <div class="logged-name-gym" id="cel-name-gym" hidden></div>
+    </div>
     <div class="see-celebrate-rise" style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
       <div style="font-family:'Space Mono',monospace;font-size:32px;font-weight:700;color:var(--text);line-height:1;" id="card-grade-big">—</div>
       <div style="font-size:var(--t-md);color:var(--muted);font-weight:500;" id="card-terrain-big">—</div>
@@ -3351,7 +3378,19 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
     </div>
 
     <div class="insight-card log-done-summary-card">
-      <div class="log-done-summary-name" id="log-done-name" hidden></div>
+      <div class="logged-name-slot" id="log-done-name-slot">
+        <div class="log-done-summary-name" id="log-done-name-text" hidden></div>
+        <button type="button" class="logged-name-add" id="log-done-name-add" onclick="openLoggedClimbNameInput('log-done')" hidden>+ Add climb name</button>
+        <div class="logged-name-input-wrap" id="log-done-name-input-wrap" hidden>
+          <input type="text" class="logged-name-input" id="log-done-name-input" placeholder="Name this climb" maxlength="200">
+          <div class="logged-name-input-actions">
+            <button type="button" class="logged-name-save" onclick="saveLoggedClimbName('log-done')">Save</button>
+            <button type="button" class="logged-name-cancel" onclick="cancelLoggedClimbNameInput('log-done')">Cancel</button>
+          </div>
+          <div class="logged-name-error" id="log-done-name-error" hidden></div>
+        </div>
+        <div class="logged-name-gym" id="log-done-name-gym" hidden></div>
+      </div>
       <div class="log-done-summary-grade" id="log-done-grade">—</div>
       <div class="log-done-summary-meta" id="log-done-meta">Saved to your history</div>
       <div id="log-done-project-toggle" class="log-project-slot"></div>
@@ -9664,7 +9703,7 @@ function populateLogDoneScreen(resetReflection){
   var metaEl = document.getElementById('log-done-meta');
   var noteBtn = document.getElementById('log-done-add-note');
   var panel = document.getElementById('log-reflection-panel');
-  paintLoggedClimbName('log-done-name');
+  paintLoggedClimbName('log-done');
   if(gradeEl) gradeEl.textContent = logState.grade || '—';
   if(metaEl){
     var terrain = logState.terrain || '—';
@@ -10072,7 +10111,7 @@ var _celebrateRendered=false;
 async function renderCelebrate(){
   var shiftEl=document.getElementById('cel-zone-shift');if(shiftEl)shiftEl.style.display='none';
   _celebrateRendered=true;
-  paintLoggedClimbName('cel-name');
+  paintLoggedClimbName('cel');
   var gradEl=document.getElementById('card-grade-big');
   var terrEl=document.getElementById('card-terrain-big');
   var badgeEl=document.getElementById('card-badge-big');
@@ -11160,29 +11199,105 @@ function climbDisplayNameHtml(name){
   return escTrainHtml(String(name).trim());
 }
 
-// Just-logged climb name for the celebrate / log-done cards: the exact
-// routeName the Log screen saved (sessions.route_name), falling back to the
-// gym name when the climb itself has no real name, and showing nothing
-// (no placeholder, no gap) when neither exists. Uses textContent, not
-// innerHTML — the name is never rendered as markup.
-function paintLoggedClimbName(elId){
-  var el = document.getElementById(elId);
-  if(!el) return;
+// Just-logged climb name for the celebrate / log-done cards. `prefix` is
+// 'log-done' or 'cel'; each has a matching -name-text/-name-add/
+// -name-input-wrap/-name-input/-name-error/-name-gym element in the HTML.
+function loggedClimbNameEls(prefix){
+  return {
+    slot: document.getElementById(prefix + '-name-slot'),
+    text: document.getElementById(prefix + '-name-text'),
+    add: document.getElementById(prefix + '-name-add'),
+    inputWrap: document.getElementById(prefix + '-name-input-wrap'),
+    input: document.getElementById(prefix + '-name-input'),
+    error: document.getElementById(prefix + '-name-error'),
+    gym: document.getElementById(prefix + '-name-gym')
+  };
+}
+
+// Paints the name slot from logState.routeName (the exact value the Log
+// screen saved) — the real name when there is one (textContent only, never
+// innerHTML), else a "+ Add climb name" link. A gym name, when the session
+// has one, always shows as a small subline underneath — never as the name
+// itself. Closes any open add-name editor first, since a repaint only
+// happens around real data changes (a fresh save, or an edit-climb save).
+function paintLoggedClimbName(prefix){
+  var els = loggedClimbNameEls(prefix);
+  if(!els.slot) return;
+  closeLoggedClimbNameInput(prefix);
   var name = (logState && logState.routeName) || '';
-  if(!isUnnamedClimbName(name)){
-    el.textContent = String(name).trim();
-    el.hidden = false;
+  var named = !isUnnamedClimbName(name);
+  if(els.text){
+    if(named){ els.text.textContent = String(name).trim(); els.text.hidden = false; }
+    else { els.text.textContent = ''; els.text.hidden = true; }
+  }
+  if(els.add) els.add.hidden = named;
+  var gym = String((logDetailsState && logDetailsState.gymName) || '').trim();
+  if(els.gym){
+    if(gym){ els.gym.textContent = gym; els.gym.hidden = false; }
+    else { els.gym.textContent = ''; els.gym.hidden = true; }
+  }
+}
+
+function openLoggedClimbNameInput(prefix){
+  var els = loggedClimbNameEls(prefix);
+  if(!els.inputWrap) return;
+  if(els.text) els.text.hidden = true;
+  if(els.add) els.add.hidden = true;
+  if(els.error){ els.error.hidden = true; els.error.textContent = ''; }
+  if(els.input) els.input.value = '';
+  els.inputWrap.hidden = false;
+  if(els.input) els.input.focus();
+}
+
+function closeLoggedClimbNameInput(prefix){
+  var els = loggedClimbNameEls(prefix);
+  if(els.inputWrap) els.inputWrap.hidden = true;
+  if(els.error){ els.error.hidden = true; els.error.textContent = ''; }
+}
+
+// Cancel (and an empty Save, which behaves the same way): close the editor
+// and restore whichever of name-text / +Add link applies right now.
+function cancelLoggedClimbNameInput(prefix){
+  closeLoggedClimbNameInput(prefix);
+  var els = loggedClimbNameEls(prefix);
+  var named = !isUnnamedClimbName((logState && logState.routeName) || '');
+  if(els.add) els.add.hidden = named;
+  if(els.text) els.text.hidden = !named;
+}
+
+var _savingLoggedClimbName = {};
+async function saveLoggedClimbName(prefix){
+  var els = loggedClimbNameEls(prefix);
+  if(!els.input) return;
+  var val = els.input.value.trim();
+  if(!val){ cancelLoggedClimbNameInput(prefix); return; }
+  if(_savingLoggedClimbName[prefix]) return;
+  if(!logState || !logState.sessId){
+    if(els.error){ els.error.textContent = 'No session to update'; els.error.hidden = false; }
     return;
   }
-  var gym = (logDetailsState && logDetailsState.gymName) || '';
-  gym = String(gym).trim();
-  if(gym){
-    el.textContent = gym;
-    el.hidden = false;
-    return;
+  _savingLoggedClimbName[prefix] = true;
+  if(els.error){ els.error.hidden = true; els.error.textContent = ''; }
+  try{
+    var res = await sbU('sessions', 'id=eq.' + encodeURIComponent(logState.sessId), { route_name: val });
+    if(sbFailed(res)){
+      if(els.error){ els.error.textContent = 'Could not save — try again'; els.error.hidden = false; }
+      return;
+    }
+    logState.routeName = val;
+    try{
+      var sid = logState.sessId;
+      [window._cachedSessions, window._cachedClimbs, window._rhSessions].forEach(function(arr){
+        if(!Array.isArray(arr)) return;
+        arr.forEach(function(s){ if(s && s.id === sid) s.route_name = val; });
+      });
+    }catch(e){}
+    paintLoggedClimbName(prefix);
+  }catch(e){
+    if(els.error){ els.error.textContent = 'Could not save — try again'; els.error.hidden = false; }
+  } finally {
+    _savingLoggedClimbName[prefix] = false;
   }
-  el.textContent = '';
-  el.hidden = true;
 }
 
 async function trustedSelectedClimbId(routeName, selectedId){
