@@ -116,18 +116,28 @@ function startStaticServer(){
 
 const SUPABASE_STUB = 'window.supabase={createClient:function(){return {auth:{getSession:function(){return Promise.resolve({data:{session:null},error:null});},onAuthStateChange:function(){return {data:{subscription:{unsubscribe:function(){}}}};}}};}};';
 
-function weekAt(mondayYmd, plusDays){
-  const [y, m, d] = mondayYmd.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d + plusDays)).toISOString();
+// Anchored to `now` (not a fixed calendar date) so this fixture stays inside
+// renderProgressPanelHtml's 12-week lookback window (CoachInsights.computeProgressSeries
+// defaults endDate to `new Date()`) no matter what day this test runs. A fixed
+// 2026-xx-xx date drifted out of that window as real time passed, which is why
+// this test started failing on its own months after being written.
+function mondayOfWeek(d){
+  const day = d.getUTCDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + diff));
+}
+function weekAgo(weeksBack, plusDays){
+  const monday = mondayOfWeek(now);
+  return new Date(monday.getTime() - weeksBack * 7 * 86400000 + (plusDays || 0) * 86400000).toISOString();
 }
 
 const gradeRows = [
-  { created_at: weekAt('2026-10-12', 1), zone: 'learning', grade_value: 'V5', climbing_type: 'Vertical', baseline_zone: 'sent', is_checkin: false },
-  { created_at: weekAt('2026-10-12', 2), zone: 'panic', grade_value: 'V7', climbing_type: 'Vertical', baseline_zone: 'fell', is_checkin: false },
-  { created_at: weekAt('2026-09-14', 1), zone: 'learning', grade_value: 'V4', climbing_type: 'Dihedral', baseline_zone: 'sent', is_checkin: false },
-  { created_at: weekAt('2026-10-12', 1), zone: 'learning', grade_value: 'V3', climbing_type: 'Dihedral', baseline_zone: 'fell', is_checkin: false },
-  { created_at: weekAt('2026-10-05', 1), zone: 'comfort', grade_value: 'V2', climbing_type: 'Roof', baseline_zone: 'sent', is_checkin: false },
-  { created_at: weekAt('2026-09-28', 1), zone: 'comfort', grade_value: 'V2', climbing_type: 'Roof', baseline_zone: 'sent', is_checkin: false }
+  { created_at: weekAgo(3, 1), zone: 'learning', grade_value: 'V5', climbing_type: 'Vertical', baseline_zone: 'sent', is_checkin: false },
+  { created_at: weekAgo(3, 2), zone: 'panic', grade_value: 'V7', climbing_type: 'Vertical', baseline_zone: 'fell', is_checkin: false },
+  { created_at: weekAgo(7, 1), zone: 'learning', grade_value: 'V4', climbing_type: 'Dihedral', baseline_zone: 'sent', is_checkin: false },
+  { created_at: weekAgo(3, 1), zone: 'learning', grade_value: 'V3', climbing_type: 'Dihedral', baseline_zone: 'fell', is_checkin: false },
+  { created_at: weekAgo(4, 1), zone: 'comfort', grade_value: 'V2', climbing_type: 'Roof', baseline_zone: 'sent', is_checkin: false },
+  { created_at: weekAgo(5, 1), zone: 'comfort', grade_value: 'V2', climbing_type: 'Roof', baseline_zone: 'sent', is_checkin: false }
 ];
 
 const { server, port } = await startStaticServer();
