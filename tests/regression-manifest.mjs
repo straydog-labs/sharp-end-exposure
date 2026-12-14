@@ -97,7 +97,8 @@ export const FLOWS = [
   { id: 'foundash-groups-reports', group: 'foundash', file: 'foundash-groups-reports.test.mjs', covered: true, asserts: 'groups and report RPCs: anon EXECUTE denied, non-admin not_admin, group delete leaves users and their data untouched, report filters and group_by none/role/group/week against a local Postgres fixture; CSV cells starting with = + - @ get a leading quote' },
   { id: 'schema-drift', group: 'meta', file: 'schema-drift.test.mjs', covered: true, asserts: 'every insert column exists in sql/' },
   { id: 'pw-no-download', group: 'meta', file: 'pw-no-download.test.mjs', covered: true, asserts: 'PLAYWRIGHT_BROWSERS_PATH /opt/pw-browsers, no test-level Chromium download' },
-  { id: 'regression-manifest', group: 'meta', file: 'regression-manifest.test.mjs', covered: true, asserts: 'every tests/*.test.mjs is in FLOWS or IGNORED' }
+  { id: 'regression-manifest', group: 'meta', file: 'regression-manifest.test.mjs', covered: true, asserts: 'every tests/*.test.mjs is in FLOWS or IGNORED' },
+  { id: 'log-date-edit', group: 'athlete', file: 'real-flow-log-date-edit.test.mjs', covered: true, asserts: 'backdated log POSTs created_at on the chosen day and fills the Week card; unchanged date omits created_at; future date clamps to now; edit sheet prefills and PATCHes a week-crossing date keeping time of day; week-boundary counts move Sun->Mon; edit live-repaints the Week card; 11:30pm America/Chicago stays on the local day; Date row never under the footer at 390x667/390x844' }
 ];
 
 export const NOT_COVERED = [
