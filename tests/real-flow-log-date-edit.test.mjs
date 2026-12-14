@@ -23,7 +23,12 @@ assert.ok(new RegExp("APP_VERSION = '" + htmlVer + "'").test(sw));
 // 2026-12-20) gives every test a stable, non-future Monday/Wednesday/Sunday
 // to build fixtures from, regardless of which real day CI runs on.
 const TZ_CONTEXT = { timezoneId: 'America/Chicago' };
-const FIXED_NOW = '2026-12-16T12:00:00';
+// page.clock.setFixedTime() parses a plain (no-offset) string in the test
+// runner's own timezone, not the browser context's emulated one — so every
+// fixed instant here is given as an explicit UTC instant. Chicago is UTC-6
+// (CST, no DST) in December: 2026-12-16T12:00:00 America/Chicago is
+// 2026-12-16T18:00:00Z.
+const FIXED_NOW = '2026-12-16T18:00:00Z';
 const TODAY_KEY = '2026-12-16';
 const MONDAY_KEY = '2026-12-14';     // this week's Monday (band start)
 const WEDNESDAY_KEY = '2026-12-16';  // == TODAY_KEY
@@ -279,7 +284,7 @@ async function test_editSheetMovesDotInWeekCard(browser, port){
 // --- Test 7: 11:30pm America/Chicago stays on the chosen local day, not the next UTC day ---
 async function test_chicagoLateNightStaysLocalDay(browser, port){
   await withPage(browser, port, { context: TZ_CONTEXT }, async function(page){
-    await page.clock.setFixedTime('2026-12-16T23:30:00'); // 11:30pm Chicago-local
+    await page.clock.setFixedTime('2026-12-17T05:30:00Z'); // 11:30pm Chicago-local (CST, UTC-6)
     await page.waitForFunction(function(){ return typeof window.resolveLoggedClimbDateOverride === 'function'; }, null, { timeout: 30000 });
     var result = await page.evaluate(function(){
       var now = new Date();
