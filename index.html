@@ -3314,6 +3314,10 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
       <div style="font-size:11px;color:var(--muted);margin-top:4px;">Named climbs link across sessions and build richer patterns over time.</div>
     </div>
     </div>
+    <div class="saw-field" id="log-date-field" style="margin-bottom:10px;">
+      <label for="log-date-input">Date</label>
+      <input id="log-date-input" type="date" onchange="onLogDateInput(this.value)">
+    </div>
     <div id="log-name-project-toggle" class="log-project-slot"></div>
 
   </div>
@@ -5881,6 +5885,10 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
     </div>
     <div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:8px;">Route name <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0;font-size:11px;">optional</span></div>
     <input id="edit-rname" type="text" placeholder="e.g. Ticks Are For Kids..." style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:10px;color:var(--text);font-family:'Space Grotesk',sans-serif;font-size:15px;padding:14px;outline:none;margin-bottom:16px;" oninput="logState.routeName=this.value.trim()||null;resetEditRenameConfirm();"/>
+    <div class="saw-field" id="edit-date-field" style="margin-bottom:16px;">
+      <label for="edit-date-input">Date</label>
+      <input id="edit-date-input" type="date" onchange="onEditDateInput(this.value)">
+    </div>
 
     <!-- Reflection editing — same pattern as Log screen, collapsed by default -->
     <button onclick="toggleEditReflection(this)" style="width:100%;background:none;border:1px solid var(--border);border-radius:var(--r-md);padding:12px 14px;display:flex;justify-content:space-between;align-items:center;cursor:pointer;font-family:inherit;color:var(--muted);font-size:14px;-webkit-tap-highlight-color:transparent;margin-bottom:16px;">
@@ -6502,7 +6510,7 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
 // ═══════════════════════════════════════════════════════
 
 // ── SUPABASE CONFIG ──────────────────────────────────
-var app_version = 'index349'; // keep in sync with APP_VERSION in sw.js
+var app_version = 'index350'; // keep in sync with APP_VERSION in sw.js
 var WK_LS_KEY = 'see_wk';
 function isWkOn(){
   // Everyone gets the new builder and the awareness prompt. URL params are ignored.
@@ -6835,6 +6843,13 @@ async function sbInsertSession(payload){
   }
   if(isSbHttpFail(raw) && Object.prototype.hasOwnProperty.call(p, 'tick_type')){
     delete p.tick_type;
+    raw = await sbI('sessions', p);
+  }
+  // Backdated-log date override (Date row) — if RLS or a trigger rejects a
+  // client-supplied created_at on insert, drop it and save at the real
+  // insert time rather than losing the whole climb.
+  if(isSbHttpFail(raw) && Object.prototype.hasOwnProperty.call(p, 'created_at')){
+    delete p.created_at;
     raw = await sbI('sessions', p);
   }
   if(!sbFailed(raw) && raw){
@@ -9575,6 +9590,10 @@ async function logFlowSaveSession(how){
     var practiceNotes = readFallPracticeNotes(false);
     if(practiceNotes) payload.session_notes = practiceNotes;
   }
+  // Backdated log (Date row, final step) — omitted entirely when the date
+  // was left on today, so a normal log never sends a created_at override.
+  var logDateOverride = resolveLoggedClimbDateOverride(logState.logDate, athleteTodayDateKey(), null);
+  if(logDateOverride) payload.created_at = logDateOverride;
   logState.takeHighPoint = payload.take_high_point;
   logState.fallCount = payload.fall_count;
 
@@ -9612,6 +9631,7 @@ async function logFlowSaveSession(how){
   var saved = Array.isArray(raw) ? raw[0] : raw;
   if(saved && saved.id){
     logState.sessId = saved.id;
+    logState._editCreatedAt = saved.created_at || null;
     if(!(await syncClimbCatalogFields(climbId, logState.grade, logState.terrain))){
       showToast('Logged, but the route details did not fully update.', true);
     } else {
@@ -12703,6 +12723,28 @@ function athleteLocalDayKeyFromDate(d){
 }
 function athleteLocalDayKeyFromIso(iso){
   return athleteLocalDayKeyFromDate(iso ? new Date(iso) : new Date());
+}
+function athleteTodayDateKey(){
+  return athleteLocalDayKeyFromDate(new Date());
+}
+// Logged-climb date edit: resolves a <input type=date> value into a created_at
+// override, or null when it still matches the original/default day (no-op —
+// callers then omit created_at from the payload entirely, an additive PATCH).
+// Builds the result from local Y/M/D + H/M/S components (no UTC date math) so
+// an 11:30pm local-time save never rolls onto the next UTC day — same approach
+// as the rest of the app's local-day helpers above.
+function resolveLoggedClimbDateOverride(dateVal, baselineDayKey, timeSourceIso){
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateVal || ''));
+  if(!m) return null;
+  if(dateVal === baselineDayKey) return null;
+  var now = new Date();
+  var timeSource = timeSourceIso ? new Date(timeSourceIso) : now;
+  if(isNaN(timeSource.getTime())) timeSource = now;
+  var y = parseInt(m[1], 10), mo = parseInt(m[2], 10), day = parseInt(m[3], 10);
+  var candidate = new Date(y, mo - 1, day, timeSource.getHours(), timeSource.getMinutes(), timeSource.getSeconds(), timeSource.getMilliseconds());
+  if(isNaN(candidate.getTime())) return null;
+  if(candidate.getTime() > now.getTime()) candidate = now;
+  return candidate.toISOString();
 }
 function athleteWeekBounds(fromDate){
   var d = fromDate ? new Date(fromDate) : new Date();
@@ -21846,6 +21888,25 @@ async function createWorkoutLibraryItem(){
 }
 
 
+function resetLogDateField(){
+  var el = document.getElementById('log-date-input');
+  var today = athleteTodayDateKey();
+  if(el){ el.max = today; el.value = today; }
+  if(logState) logState.logDate = null;
+}
+function onLogDateInput(val){
+  if(logState) logState.logDate = val || null;
+}
+function resetEditDateField(){
+  var el = document.getElementById('edit-date-input');
+  var today = athleteTodayDateKey();
+  var day = athleteLocalDayKeyFromIso(logState && logState._editCreatedAt) || today;
+  if(el){ el.max = today; el.value = day; }
+  if(logState) logState.editDate = null;
+}
+function onEditDateInput(val){
+  if(logState) logState.editDate = val || null;
+}
 function resetLogScreen(){
   _climbCache=null; // refresh cache on next log
   _selectedClimbId=null;
@@ -21855,7 +21916,8 @@ function resetLogScreen(){
     var b=document.getElementById(id);
     if(b){b.classList.remove('selected','selected-send','selected-attempt','selected-dna','selected-took','selected-practice');b.style.borderColor='';b.style.background='';}
   });
-  logState={result:null,grade:null,gradeSys:'YDS',terrain:null,setting:null,routeName:null,sessId:null,zone:null,zoneConf:null,userActivationEstimate:null,gymClimbId:null,fallCount:1,tickType:null,wantProject:false,_projectCompleteAsked:false};
+  logState={result:null,grade:null,gradeSys:'YDS',terrain:null,setting:null,routeName:null,sessId:null,zone:null,zoneConf:null,userActivationEstimate:null,gymClimbId:null,fallCount:1,tickType:null,wantProject:false,_projectCompleteAsked:false,logDate:null};
+  resetLogDateField();
   resetFallPracticeSection();
   resetTickTypeSection();
   // Reset reflection section (panel wrapper + inner body — resetLogScreen hides body so toggle must reopen both)
@@ -22022,6 +22084,7 @@ function openEditSheet(){
   if(logState._editOriginalRouteName===undefined){
     logState._editOriginalRouteName=logState.routeName||'';
   }
+  resetEditDateField();
   // Restore terrain chips in edit sheet (scoped to edit-sheet only)
   document.querySelectorAll('#edit-sheet .chip[onclick*="editSelTerrain"]').forEach(function(b){
     b.classList.toggle('selected', b.textContent.trim()===logState.terrain);
@@ -22201,6 +22264,11 @@ async function saveEditedClimb(){
     var editPracticeNotes=readFallPracticeNotes(true);
     if(editPracticeNotes) editPayload.session_notes=editPracticeNotes;
   }
+  // Date row — additive PATCH: omitted entirely when the date still matches
+  // the session's original local day, so an unrelated edit never touches
+  // created_at. Keeps the original local time of day when it does change.
+  var editDateOverride = resolveLoggedClimbDateOverride(logState.editDate, athleteLocalDayKeyFromIso(logState._editCreatedAt), logState._editCreatedAt);
+  if(editDateOverride) editPayload.created_at = editDateOverride;
   var savedClimb = await sbU('sessions','id=eq.'+logState.sessId, editPayload);
   if(sbFailed(savedClimb) && Object.prototype.hasOwnProperty.call(editPayload,'take_high_point')){
     delete editPayload.take_high_point;
@@ -22214,10 +22282,15 @@ async function saveEditedClimb(){
     delete editPayload.tick_type;
     savedClimb = await sbU('sessions','id=eq.'+logState.sessId, editPayload);
   }
+  if(sbFailed(savedClimb) && Object.prototype.hasOwnProperty.call(editPayload,'created_at')){
+    delete editPayload.created_at;
+    savedClimb = await sbU('sessions','id=eq.'+logState.sessId, editPayload);
+  }
   if(sbFailed(savedClimb)){
     showToast('Could not update - try again', true);
     return;
   }
+  var savedDateOverride = Object.prototype.hasOwnProperty.call(editPayload, 'created_at') ? editPayload.created_at : null;
   function patchCachedSessionFields(list){
     if(!Array.isArray(list)) return;
     list.forEach(function(s){
@@ -22227,12 +22300,25 @@ async function saveEditedClimb(){
       s.route_name = logState.routeName || null;
       s.baseline_zone = logState.result;
       s.tick_type = logState.result==='sent'?(logState.tickType||null):null;
+      if(savedDateOverride) s.created_at = savedDateOverride;
     });
   }
   patchCachedSessionFields(window._cachedClimbs);
   patchCachedSessionFields(window._cachedSessions);
   patchCachedSessionFields(window._homeRecentSessions);
   patchCachedSessionFields(window._rhSessions);
+  if(savedDateOverride){
+    logState._editCreatedAt = savedDateOverride;
+    patchCachedSessionFields(_homeLoadedClimbs);
+    patchCachedSessionFields(_homeSessRows);
+    // Home may already be loaded from an earlier visit this session — repaint
+    // its Week card / recent list from the just-patched caches so the climb
+    // regroups under its new day without waiting for a full reload.
+    if(_homeDataReady){
+      if(typeof paintHomeWeekFromCaches === 'function') paintHomeWeekFromCaches();
+      if(typeof paintHomeRecentFromCaches === 'function') paintHomeRecentFromCaches();
+    }
+  }
   var extrasFailed=false;
   if(!(await syncClimbCatalogFields(climbId, logState.grade, logState.terrain))) extrasFailed=true;
   if(renameAll && climbId){

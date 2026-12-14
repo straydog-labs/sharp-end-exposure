@@ -105,7 +105,11 @@ export async function withPage(browser, port, opts, fn){
   opts = opts || {};
   const recorded = [];
   var draftRow = null;
-  const context = await browser.newContext(opts.viewport ? { viewport: opts.viewport } : {});
+  const context = await browser.newContext(Object.assign(
+    {},
+    opts.viewport ? { viewport: opts.viewport } : {},
+    opts.context || {}
+  ));
   const page = await context.newPage();
   await page.route('**/*', async function(route){
     var req = route.request();
