@@ -338,6 +338,14 @@ async function test_dateRowClearsFooter(browser, port){
         editClimbFromLog(args.session.id, 'climb-table');
       }, { session: session });
       await page.waitForTimeout(80);
+      await page.evaluate(function(){
+        // #edit-date-field sits inside #edit-sheet-body, the sheet's own
+        // scrollable region (the footer lives outside it, pinned via flex) —
+        // bring the field into that scroller's view before measuring.
+        var field = document.getElementById('edit-date-field');
+        if(field) field.scrollIntoView({ block: 'start' });
+      });
+      await page.waitForTimeout(60);
       var dump = await page.evaluate(function(){
         var field = document.getElementById('edit-date-field');
         var footer = document.getElementById('edit-sheet-footer');
