@@ -90,17 +90,18 @@
 --    those rows — the note is about the athlete who is leaving, and
 --    "remove ... any coach notes about them" was explicit in the brief.
 --
--- KNOWN RISK (reported, not silently worked around): gym_climbs.created_by
--- is a coach-owned catalog; sessions.gym_climb_id references it with NO
--- ON DELETE clause (sql/sessions-gym-climb-id.sql — plain REFERENCES, i.e.
--- RESTRICT). If any athlete (including one NOT being deleted) has ever
--- logged a session against a gym climb this coach authored, deleting that
--- gym_climbs row here will raise a foreign_key_violation and roll back the
--- ENTIRE delete_my_account() call for that coach. This is a real, structural
--- gap this repo surfaces, not a hypothetical: there is no reassignment or
--- orphan-handling path for a departing coach's gym catalog today. Flagging
--- for a product decision rather than guessing one (e.g. silently nulling
--- sessions.gym_climb_id, or reassigning the catalog to another coach).
+-- GYM_CLIMBS FK RISK — NOW HANDLED: gym_climbs.created_by is a coach-owned
+-- catalog; sessions.gym_climb_id references it with NO ON DELETE clause
+-- (sql/sessions-gym-climb-id.sql — plain REFERENCES, i.e. RESTRICT), so
+-- deleting a coach's gym_climbs row while another athlete's session still
+-- points at it would previously have raised a foreign_key_violation and
+-- rolled back the whole deletion. Before the gym_climbs delete below, every
+-- sessions.gym_climb_id pointing at one of this coach's gym_climbs rows is
+-- set to NULL first. Athletes keep the session itself (and whatever
+-- climb/grade/notes they logged on it) — they only lose the link to that
+-- specific gym catalog entry, which no longer exists once its author's
+-- account is gone. The number of sessions touched is returned as
+-- sessions_gym_link_cleared.
 
 DROP FUNCTION IF EXISTS public.delete_my_account();
 
@@ -217,9 +218,13 @@ BEGIN
   DELETE FROM public.workout_library WHERE created_by = v_uid;
   GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('workout_library', v_n);
 
-  -- gym_climbs after sessions (see "KNOWN RISK" above — this can still fail
-  -- transactionally if another athlete's session references this coach's
-  -- gym climb; that failure is intentional, not swallowed).
+  -- Clear the link from any OTHER athlete's session before deleting this
+  -- coach's gym_climbs rows (see "GYM_CLIMBS FK RISK" above). This only
+  -- nulls sessions.gym_climb_id — the session row itself is untouched.
+  UPDATE public.sessions SET gym_climb_id = NULL
+   WHERE gym_climb_id IN (SELECT id FROM public.gym_climbs WHERE created_by = v_uid);
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('sessions_gym_link_cleared', v_n);
+
   DELETE FROM public.gym_climbs WHERE created_by = v_uid;
   GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('gym_climbs', v_n);
 
