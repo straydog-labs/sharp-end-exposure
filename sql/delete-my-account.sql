@@ -39,23 +39,13 @@
 --
 -- SPECIAL CASES (decisions, not silent choices):
 --
--- 1. consent_acknowledgments — LEFT UNTOUCHED, per instruction ("meant to be
---    immutable"). After this function runs, a deleted user's
---    consent_acknowledgments rows are the ONLY rows anywhere that still
---    reference their user_id. Whether the auth.users FK from
---    consent_acknowledgments blocks or cascades this is NOT VERIFIABLE FROM
---    THIS REPO — consent_acknowledgments has no committed CREATE TABLE
---    anywhere in sql/ (it only appears as a documented column list in
---    sql/baseline-insert-columns.sql), so its FK's ON DELETE behavior is
---    unknown here. Concretely: if that FK is a plain REFERENCES auth.users(id)
---    with no ON DELETE clause (the default, RESTRICT), then the final
---    "delete the auth.users row" step below WILL fail for any user who has
---    ever acknowledged consent — which in this app is close to every
---    signed-in user. Please check this specific FK in Supabase before
---    relying on the auth.users deletion half of this function; if it is
---    RESTRICT, it needs ON DELETE SET NULL (keep user_id for the historical
---    record but let the parent row go) or the Edge Function path below
---    becomes mandatory rather than a fallback.
+-- 1. consent_acknowledgments — DELETED, confirmed against the live database
+--    (Dec 18, 2026): consent_acknowledgments.user_id has a foreign key to
+--    auth.users(id) with no ON DELETE action (plain RESTRICT), so the final
+--    auth.users delete below failed for any user who had ever acknowledged
+--    consent — close to every signed-in user — until this row was cleared
+--    first. Deleted right before the auth.users attempt, counted under
+--    consent_acknowledgments in deleted_counts.
 --
 -- 2. Foundash admin/ops tables (foundash_admins, foundash_access_log,
 --    foundash_group_members, foundash_groups, ops_tasks, ops_expenses,
@@ -63,21 +53,21 @@
 --      - ops_tasks/ops_expenses/ops_contacts/ops_settings have no user_id/
 --        athlete_id/coach_id column at all (confirmed: they're the BLM
 --        permit / clinic-logistics planning board, not account data).
---      - foundash_access_log is an access-log/audit trail; leaving it alone
---        mirrors the consent_acknowledgments "keep the record" decision —
---        deleting it would erase the very evidence an admin viewed this
---        account before it was deleted.
+--      - foundash_access_log is an access-log/audit trail, kept for the same
+--        reason an access log normally outlives the account it logged
+--        access to — deleting it would erase the very evidence an admin
+--        viewed this account before it was deleted.
 --      - foundash_groups/foundash_group_members are a roster-grouping tool
 --        whose members are OTHER users too; unilaterally deleting a group a
 --        departing admin created, or ripping them out of every group they
 --        were ever added to, is a product decision about shared
 --        organizational state, not "my data" — not made here.
 --      - foundash_admins (the allowlist of who IS an admin) is also left
---        untouched. In the rare case a current Foundash admin ever
---        self-deletes, their foundash_admins row becomes a dangling
---        reference to a deleted auth.users id — harmless (it only grants
---        admin RPC access to a uid that can no longer authenticate as
---        anything), but worth a manual cleanup pass if it ever happens.
+--        untouched here, but needs no manual cleanup: its user_id column is
+--        REFERENCES auth.users(id) ON DELETE CASCADE (sql/foundash-coach-admin.sql),
+--        so if a current Foundash admin ever self-deletes, Postgres removes
+--        their foundash_admins row automatically when the final auth.users
+--        delete below succeeds.
 --
 -- 3. Coach vs. athlete data: a coach's self-delete removes their
 --    coach_athlete_links, coach_notes, coach_athlete_notes (+ patterns via
@@ -231,15 +221,20 @@ BEGIN
   DELETE FROM public.coach_flags WHERE user_id = v_uid;
   GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('coach_flags', v_n);
 
-  -- consent_acknowledgments: intentionally NOT deleted (special case #1 above).
+  -- consent_acknowledgments has a RESTRICT FK to auth.users with no ON
+  -- DELETE action (confirmed live) — must go right before the auth.users
+  -- attempt below, or that attempt always fails (special case #1 above).
+  DELETE FROM public.consent_acknowledgments WHERE user_id = v_uid;
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('consent_acknowledgments', v_n);
+
   -- Foundash/ops tables: intentionally NOT touched (special case #2 above).
 
   -- ---- finally, attempt the auth.users row itself --------------------------
   -- Isolated in its own sub-block: if this fails (most likely because the
-  -- role this function runs as doesn't have DELETE on auth.users, or a FK
-  -- from a table we deliberately didn't touch — e.g. consent_acknowledgments
-  -- — blocks it), everything deleted above STAYS deleted. We report the
-  -- failure instead of silently losing it.
+  -- role this function runs as doesn't have DELETE on auth.users, or an
+  -- FK from a Foundash/ops table we deliberately didn't touch blocks it),
+  -- everything deleted above STAYS deleted. We report the failure instead
+  -- of silently losing it.
   BEGIN
     DELETE FROM auth.users WHERE id = v_uid;
     v_auth_user_deleted := true;
