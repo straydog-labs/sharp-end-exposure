@@ -3935,7 +3935,7 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
       <div style="text-align:center;padding-top:8px;">
         <button onclick="authSignOut()" style="background:none;border:none;color:var(--muted);font-family:'Space Grotesk',sans-serif;font-size:13px;padding:8px;cursor:pointer;">Sign out</button>
         <span style="color:var(--border);">·</span>
-        <button onclick="confirmDeleteAccount(this)" style="background:none;border:none;color:rgba(232,68,68,.6);font-family:'Space Grotesk',sans-serif;font-size:13px;padding:8px;cursor:pointer;">Delete my account</button>
+        <button onclick="showScreen('screen-delete-account')" style="background:none;border:none;color:rgba(232,68,68,.6);font-family:'Space Grotesk',sans-serif;font-size:13px;padding:8px;cursor:pointer;">Delete my account</button>
       </div>
     </div>
 
@@ -4062,6 +4062,33 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
         <button onclick="exportDataJSON()" style="flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:var(--r-md);color:var(--text);font-family:'Space Grotesk',sans-serif;font-size:13px;padding:10px;cursor:pointer;">Download JSON</button>
         <button onclick="window.print()" style="flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:var(--r-md);color:var(--text);font-family:'Space Grotesk',sans-serif;font-size:13px;padding:10px;cursor:pointer;">Print / PDF</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<div class="screen" id="screen-delete-account">
+  <div class="page-header">
+    <div class="wordmark"><span>Sharp End</span> Exposure <span class="beta-badge">Beta</span></div>
+    <button class="back-btn" onclick="showScreen('screen-profile')">← Profile</button>
+  </div>
+  <div class="content">
+    <div class="screen-title">Delete my account<span class="sub">This cannot be undone.</span></div>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r-xl);padding:16px 18px;margin-top:8px;">
+      <div style="font-size:13px;color:var(--text);line-height:1.55;margin-bottom:16px;">Deleting your account removes your logs and other data from our database. We keep a record that you accepted our terms and privacy policy, and we may keep limited records where the law requires it. Deleted data may remain in our backups for a limited time.</div>
+      <div style="font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:8px;">Type DELETE to confirm</div>
+      <input type="text" id="delete-account-confirm-input" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="onDeleteAccountConfirmInput()" style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);border-radius:var(--r-md);color:var(--text);font-family:'Space Grotesk',sans-serif;font-size:14px;padding:12px;margin-bottom:12px;">
+      <button type="button" id="delete-account-confirm-btn" onclick="submitDeleteAccount()" disabled style="width:100%;background:rgba(232,68,68,.12);border:1px solid rgba(232,68,68,.4);border-radius:var(--r-md);color:#e84444;font-family:'Space Grotesk',sans-serif;font-size:14px;font-weight:700;padding:12px;cursor:pointer;opacity:.5;">Delete my account</button>
+      <div id="delete-account-status" style="font-size:12px;color:var(--muted);margin-top:10px;display:none;"></div>
+    </div>
+  </div>
+</div>
+
+<div class="screen" id="screen-delete-account-done">
+  <div class="content">
+    <div class="screen-title" id="delete-account-done-title">Account deleted<span class="sub" id="delete-account-done-sub">Your data has been removed.</span></div>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r-xl);padding:16px 18px;margin-top:8px;">
+      <div style="font-size:13px;color:var(--text);line-height:1.55;margin-bottom:16px;" id="delete-account-done-body">Your account and your data have been deleted. Thank you for trying Sharp End Exposure.</div>
+      <button type="button" id="delete-account-done-btn" onclick="showScreen('screen-auth')" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:var(--r-md);color:var(--text);font-family:'Space Grotesk',sans-serif;font-size:14px;padding:12px;cursor:pointer;">Return to sign in</button>
     </div>
   </div>
 </div>
@@ -6510,7 +6537,7 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
 // ═══════════════════════════════════════════════════════
 
 // ── SUPABASE CONFIG ──────────────────────────────────
-var app_version = 'index350'; // keep in sync with APP_VERSION in sw.js
+var app_version = 'index351'; // keep in sync with APP_VERSION in sw.js
 var WK_LS_KEY = 'see_wk';
 function isWkOn(){
   // Everyone gets the new builder and the awareness prompt. URL params are ignored.
@@ -6871,6 +6898,38 @@ async function sbD(table,filter){
     }
     return true;
   }catch(e){console.error('sbD',e);return false;}
+}
+
+async function sbRPC(fnName,params){
+  try{
+    if(!(await ensureWriteAuth())){
+      notifySessionExpired();
+      return sbFail('auth', {status:401, message:SESSION_EXPIRED_MSG, table:fnName});
+    }
+    var r=await fetch(SB_URL+'/rest/v1/rpc/'+fnName,{method:'POST',headers:getSBHeaders(),body:JSON.stringify(params||{})});
+    if(r.status === 401 && window._authUser){
+      window._authToken = null;
+      if(await ensureWriteAuth()){
+        r=await fetch(SB_URL+'/rest/v1/rpc/'+fnName,{method:'POST',headers:getSBHeaders(),body:JSON.stringify(params||{})});
+      }else{
+        notifySessionExpired();
+        return sbFail('auth', {status:401, message:SESSION_EXPIRED_MSG, table:fnName});
+      }
+    }
+    if(!r.ok){
+      var err=await r.json().catch(function(){return {};});
+      if(r.status === 401){
+        notifySessionExpired();
+        return sbFail('auth', {status:401, message:SESSION_EXPIRED_MSG, table:fnName});
+      }
+      console.error('sbRPC HTTP error:',r.status,fnName,err.message||err);
+      return sbFail('http', {status:r.status, message:err.message||JSON.stringify(err), table:fnName});
+    }
+    return await r.json();
+  }catch(e){
+    console.error('sbRPC',e);
+    return sbFail('network', {message:String(e), table:fnName});
+  }
 }
 
 
@@ -7566,11 +7625,12 @@ function showScreen(id){
   // nav's buttons call showScreen() directly (bypassing routeOnLoad()'s
   // consent gate entirely), so hide it while consent is unacknowledged.
   var navBar=document.querySelector('.footer-nav');
-  if(navBar) navBar.style.display = id==='screen-consent' ? 'none' : 'flex';
+  if(navBar) navBar.style.display = (id==='screen-consent' || id==='screen-delete-account-done') ? 'none' : 'flex';
   if(id==='screen-example-climb-log') loadExampleClimbLog();
+  if(id==='screen-delete-account') resetDeleteAccountConfirm();
   // Update nav active state
   document.querySelectorAll('.footer-btn').forEach(function(b){b.classList.remove('active');});
-  var navMap={'screen-home':'fnav-home','screen-sessions':'fnav-sessions','screen-drill':'fnav-mental','screen-drill-reveal':'fnav-mental','screen-drill-hold':'fnav-mental','screen-psyche-bee':'fnav-mental','screen-psyche-sigh':'fnav-mental','screen-psyche-pmr':'fnav-mental','screen-psyche-viz':'fnav-mental','screen-psyche-talk':'fnav-mental','screen-psyche-recent':'fnav-mental','screen-prepare-climb':'fnav-mental','screen-prepare-result':'fnav-mental','screen-zone-predict':'fnav-mental','screen-prepare':'fnav-mental','screen-prepare-pause':'fnav-mental','screen-research':'fnav-home','screen-profile':'fnav-home','screen-profile-journal':'fnav-home','screen-profile-account':'fnav-home','screen-profile-data':'fnav-home','screen-profile-install':'fnav-home','screen-profile-help':'fnav-home','screen-profile-beta':'fnav-home','screen-profile-feedback':'fnav-home','screen-profile-notifications':'fnav-home','screen-profile-notes':'fnav-home','screen-journal-entry':'fnav-home','screen-train':'fnav-train','screen-self-assign':'fnav-train','screen-train-picker':'fnav-train','screen-train-session':'fnav-train','screen-train-history':'fnav-train','screen-train-start':'fnav-train','screen-train-recent':'fnav-train','screen-train-session-detail':'fnav-train','screen-train-assignments':'fnav-train','screen-train-goals':'fnav-train','screen-train-blocks':'fnav-train','screen-train-block-detail':'fnav-train','screen-train-chat':'fnav-train','screen-train-done':'fnav-train','screen-workout-library':'fnav-train','screen-workout-library-detail':'fnav-train','screen-workout-library-add':'fnav-train','screen-log-details':'fnav-sessions','screen-log-catalog':'fnav-sessions','screen-coach-zone-confirm':'fnav-sessions'};
+  var navMap={'screen-home':'fnav-home','screen-sessions':'fnav-sessions','screen-drill':'fnav-mental','screen-drill-reveal':'fnav-mental','screen-drill-hold':'fnav-mental','screen-psyche-bee':'fnav-mental','screen-psyche-sigh':'fnav-mental','screen-psyche-pmr':'fnav-mental','screen-psyche-viz':'fnav-mental','screen-psyche-talk':'fnav-mental','screen-psyche-recent':'fnav-mental','screen-prepare-climb':'fnav-mental','screen-prepare-result':'fnav-mental','screen-zone-predict':'fnav-mental','screen-prepare':'fnav-mental','screen-prepare-pause':'fnav-mental','screen-research':'fnav-home','screen-profile':'fnav-home','screen-profile-journal':'fnav-home','screen-profile-account':'fnav-home','screen-profile-data':'fnav-home','screen-delete-account':'fnav-home','screen-profile-install':'fnav-home','screen-profile-help':'fnav-home','screen-profile-beta':'fnav-home','screen-profile-feedback':'fnav-home','screen-profile-notifications':'fnav-home','screen-profile-notes':'fnav-home','screen-journal-entry':'fnav-home','screen-train':'fnav-train','screen-self-assign':'fnav-train','screen-train-picker':'fnav-train','screen-train-session':'fnav-train','screen-train-history':'fnav-train','screen-train-start':'fnav-train','screen-train-recent':'fnav-train','screen-train-session-detail':'fnav-train','screen-train-assignments':'fnav-train','screen-train-goals':'fnav-train','screen-train-blocks':'fnav-train','screen-train-block-detail':'fnav-train','screen-train-chat':'fnav-train','screen-train-done':'fnav-train','screen-workout-library':'fnav-train','screen-workout-library-detail':'fnav-train','screen-workout-library-add':'fnav-train','screen-log-details':'fnav-sessions','screen-log-catalog':'fnav-sessions','screen-coach-zone-confirm':'fnav-sessions'};
   if(navMap[id]){var nb=document.getElementById(navMap[id]);if(nb)nb.classList.add('active');}
   if(_prevScreen==='screen-train-session' && id!=='screen-train-session'){
     try{ onTrainDraftHide(); }catch(e){}
@@ -27810,7 +27870,7 @@ function runButtonAudit(options){
     'editClimbFromLog', 'addAttemptFromLog', 'openProfile',
     'toggleClimbProject', 'startAddRouteBetaNote', 'cancelAddRouteBetaNote', 'saveNewRouteBetaNote',
     'startEditRouteBetaNote', 'cancelEditRouteBetaNote', 'saveEditRouteBetaNote', 'deleteRouteBetaNote',
-    'deleteAttempt', 'deleteRoute', 'deleteJournalEntry', 'confirmDeleteAccount',
+    'deleteAttempt', 'deleteRoute', 'deleteJournalEntry', 'onDeleteAccountConfirmInput', 'submitDeleteAccount',
     'openCoachZoneConfirm', 'saveCoachZoneConfirm', 'openResearchSheet',
     'openCoachInviteAthlete', 'finishCoachInviteProfile'
   ];
@@ -31662,7 +31722,6 @@ async function runSEETests(){
       && /armInlineConfirm/.test(String(deleteJournalEntry))
       && /armInlineConfirm/.test(String(deleteTrainGoal))
       && /armInlineConfirm/.test(String(deleteRouteBetaNote))
-      && /armInlineConfirm/.test(String(confirmDeleteAccount))
       && typeof confirmEditRouteRename === 'function'
       && typeof showEditRenameConfirm === 'function'
       && !/confirm\('Rename this route for all/.test(saveFn);
@@ -32426,13 +32485,85 @@ async function authSignOut(){
   showScreen('screen-auth');
 }
 
-function confirmDeleteAccount(btn){
-  if(btn){
-    armInlineConfirm(btn, 'Confirm delete', function(){ confirmDeleteAccount(); });
+var _deleteAccountInFlight = false;
+
+function resetDeleteAccountConfirm(){
+  _deleteAccountInFlight = false;
+  var input = document.getElementById('delete-account-confirm-input');
+  var btn = document.getElementById('delete-account-confirm-btn');
+  var status = document.getElementById('delete-account-status');
+  if(input) input.value = '';
+  if(btn){ btn.disabled = true; btn.style.opacity = '.5'; btn.textContent = 'Delete my account'; }
+  if(status){ status.style.display = 'none'; status.textContent = ''; }
+}
+
+function onDeleteAccountConfirmInput(){
+  var input = document.getElementById('delete-account-confirm-input');
+  var btn = document.getElementById('delete-account-confirm-btn');
+  if(!input || !btn) return;
+  var match = input.value === 'DELETE';
+  btn.disabled = !match;
+  btn.style.opacity = match ? '1' : '.5';
+}
+
+async function clearAllCachesAndStorage(){
+  try{ localStorage.clear(); }catch(e){}
+  try{
+    if('caches' in window){
+      var keys = await caches.keys();
+      await Promise.all(keys.map(function(k){ return caches.delete(k); }));
+    }
+  }catch(e){}
+}
+
+function showDeleteAccountDone(title, sub, body, btnLabel, btnTarget){
+  var titleEl = document.getElementById('delete-account-done-title');
+  var bodyEl = document.getElementById('delete-account-done-body');
+  var btnEl = document.getElementById('delete-account-done-btn');
+  if(titleEl) titleEl.innerHTML = title + '<span class="sub">' + sub + '</span>';
+  if(bodyEl) bodyEl.textContent = body;
+  if(btnEl){
+    btnEl.textContent = btnLabel;
+    btnEl.onclick = function(){ showScreen(btnTarget); };
+  }
+  showScreen('screen-delete-account-done');
+}
+
+async function submitDeleteAccount(){
+  if(_deleteAccountInFlight) return;
+  var input = document.getElementById('delete-account-confirm-input');
+  if(!input || input.value !== 'DELETE') return;
+  _deleteAccountInFlight = true;
+  var btn = document.getElementById('delete-account-confirm-btn');
+  var status = document.getElementById('delete-account-status');
+  if(btn){ btn.disabled = true; btn.style.opacity = '.5'; btn.textContent = 'Deleting...'; }
+  if(status){ status.style.display = 'block'; status.textContent = 'Deleting your account. This can take a moment.'; }
+  var result = await sbRPC('delete_my_account', {});
+  _deleteAccountInFlight = false;
+  if(!result || result.ok !== true){
+    if(btn){ btn.disabled = false; btn.style.opacity = '1'; btn.textContent = 'Delete my account'; }
+    if(status) status.textContent = 'Something went wrong and your account was not deleted. Please try again or email beta@straydoglabs.com.';
     return;
   }
-  showToast('Account deletion requested. Contact support to complete.');
-  // Full self-serve delete in a later build
+  if(result.auth_user_deleted === true){
+    await clearAllCachesAndStorage();
+    clearCoachFlagsCache();
+    resetCoachBadgeRefresh();
+    if(supabaseClient){ try{ await supabaseClient.auth.signOut(); }catch(e){} }
+    window._authUser = null;
+    window._authToken = null;
+    showDeleteAccountDone(
+      'Account deleted', 'Your data has been removed.',
+      'Your account and your data have been deleted. Thank you for trying Sharp End Exposure.',
+      'Return to sign in', 'screen-auth'
+    );
+  }else{
+    showDeleteAccountDone(
+      'Data removed', 'Your login could not be removed.',
+      'Your data was removed, but we could not remove your login. Please email beta@straydoglabs.com so we can finish closing your account.',
+      'Back to profile', 'screen-profile'
+    );
+  }
 }
 
 function openProfile(){
