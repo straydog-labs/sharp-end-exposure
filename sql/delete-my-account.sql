@@ -323,9 +323,13 @@ BEGIN
    WHERE coach_id = v_uid OR athlete_id = v_uid;
   GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('coach_athlete_links', v_n);
 
-  DELETE FROM public.coach_athlete_pinned_workouts
-   WHERE coach_id = v_uid OR athlete_id = v_uid;
-  GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('coach_athlete_pinned_workouts', v_n);
+  -- coach_athlete_pinned_workouts is defined in the repo but does NOT exist in the
+  -- live database (confirmed Dec 18 test run). Guarded so the function works
+  -- whether or not the table is ever created.
+  IF to_regclass('public.coach_athlete_pinned_workouts') IS NOT NULL THEN
+    EXECUTE 'DELETE FROM public.coach_athlete_pinned_workouts WHERE coach_id = $1 OR athlete_id = $1' USING v_uid;
+    GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('coach_athlete_pinned_workouts', v_n);
+  END IF;
 
   -- coach_athlete_note_patterns.tag_id references coach_pattern_tags with
   -- no ON DELETE clause (live FK audit) — coach_pattern_tags is a shared,
