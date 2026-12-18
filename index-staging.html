@@ -2255,6 +2255,13 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
           <div id="real-practice-falls" style="font-size:22px;font-weight:700;font-family:'Space Mono',monospace;color:#5ec8c8;line-height:1;">0</div>
         </div>
       </div>
+      <div style="margin:-6px 0 16px;">
+        <div class="insight-card" style="padding:14px 16px;">
+          <div class="insight-label" style="margin-bottom:4px;">Climbing days</div>
+          <div id="real-climbing-days" style="font-size:22px;font-weight:700;font-family:'Space Mono',monospace;color:var(--accent);line-height:1;">0</div>
+          <div style="font-size:11px;color:var(--muted);margin-top:4px;">this month</div>
+        </div>
+      </div>
 
       <!-- Real zone arc — moved to lead the page, directly under stats (Fix 1, build 176) -->
       <div class="insight-card" style="margin-bottom:16px;">
@@ -6537,7 +6544,7 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
 // ═══════════════════════════════════════════════════════
 
 // ── SUPABASE CONFIG ──────────────────────────────────
-var app_version = 'index353'; // keep in sync with APP_VERSION in sw.js
+var app_version = 'index354'; // keep in sync with APP_VERSION in sw.js
 var WK_LS_KEY = 'see_wk';
 function isWkOn(){
   // Everyone gets the new builder and the awareness prompt. URL params are ignored.
@@ -22742,7 +22749,18 @@ function computeClimbLandingStats(climbs, now){
       hardest = top.grade_value + (d ? (' · ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })) : '');
     }
   }
-  return { week: week, zoneMix: zoneMix, sendRate: sendRate, hardest: hardest, practiceFalls30: practiceFalls30 };
+  var monthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+  var monthEndExclusive = new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0, 0);
+  var climbingDaySet = {};
+  climbs.forEach(function(s){
+    if(!s || s.is_baseline) return;
+    var t = climbCreatedAt(s);
+    if(!t || t < monthStart || t >= monthEndExclusive) return;
+    var k = athleteLocalDayKeyFromDate(t);
+    if(k) climbingDaySet[k] = true;
+  });
+  var climbingDays = Object.keys(climbingDaySet).length;
+  return { week: week, zoneMix: zoneMix, sendRate: sendRate, hardest: hardest, practiceFalls30: practiceFalls30, climbingDays: climbingDays };
 }
 function paintClimbLandingStats(climbs){
   var stats = computeClimbLandingStats(climbs, new Date());
@@ -22752,12 +22770,14 @@ function paintClimbLandingStats(climbs){
   var hardEl = document.getElementById('real-hardest');
   var practiceWrap = document.getElementById('real-practice-falls-wrap');
   var practiceEl = document.getElementById('real-practice-falls');
+  var daysEl = document.getElementById('real-climbing-days');
   if(weekEl) weekEl.textContent = stats.week;
   if(mixEl) mixEl.textContent = stats.zoneMix;
   if(sentEl) sentEl.textContent = stats.sendRate;
   if(hardEl) hardEl.textContent = stats.hardest;
   if(practiceWrap) practiceWrap.style.display = stats.practiceFalls30 > 0 ? 'block' : 'none';
   if(practiceEl) practiceEl.textContent = String(stats.practiceFalls30 || 0);
+  if(daysEl) daysEl.textContent = String(stats.climbingDays || 0);
 }
 
 async function loadClimbLog(){
