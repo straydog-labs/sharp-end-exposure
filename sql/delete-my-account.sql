@@ -92,6 +92,45 @@
 -- specific gym catalog entry, which no longer exists once its author's
 -- account is gone. The number of sessions touched is returned as
 -- sessions_gym_link_cleared.
+--
+-- LIVE FK AUDIT (Dec 18, 2026) — ADDITIONAL CASES HANDLED: a live
+-- pg_constraint query surfaced several NO ACTION foreign keys this repo's
+-- sql/ files either don't document at all or document without an explicit
+-- ON DELETE clause (same effect as RESTRICT). All of the following are now
+-- cleared or deleted before the final auth.users attempt:
+--
+--   - sessions.logged_by, training_sessions.logged_by — set when a linked
+--     coach logs a session/training session FOR an athlete. Nulled via
+--     UPDATE ... SET logged_by = NULL WHERE logged_by = v_uid, before each
+--     table's own DELETE. The athlete's session stays; only the "logged by
+--     this departing coach" link is dropped.
+--   - custom_workouts.assigned_by — set when a coach assigns a workout
+--     they didn't create. Nulled the same way, before the custom_workouts
+--     delete below.
+--   - custom_workouts.source_template_id (self-referencing),
+--     assignments.custom_workout_item_id, assignments.warmup_custom_workout_item_id,
+--     training_sessions.template_id — all reference custom_workouts(id)
+--     with no ON DELETE clause, so another user's row still pointing at
+--     a custom_workouts row THIS user created would block the delete
+--     below. All four are nulled first, scoped to custom_workouts rows
+--     this user created. assignments.custom_workout_item_id's own ADD
+--     COLUMN is not committed anywhere in sql/ (assignments predates
+--     sql/, like sessions/climbs/profiles), so its NOT NULL status is not
+--     independently verifiable here — proceeding on the "library_item_id
+--     XOR custom_workout_item_id (at most one set)" design comment in
+--     sql/training-sessions-custom-workouts.sql, which only makes sense
+--     if both are nullable. warmup_custom_workout_item_id IS confirmed
+--     nullable from its own committed ADD COLUMN
+--     (sql/assignments-warmup-custom-workout.sql).
+--   - projects.user_id — deleted. projects has no committed CREATE TABLE
+--     anywhere in sql/ (same situation consent_acknowledgments was in
+--     before this update) — the column name and FK behavior come from the
+--     live pg_constraint query, not from a committed schema in this repo.
+--   - invites.coach_id, invites.used_by — same no-committed-schema caveat
+--     as projects. Rows this user created as a coach are deleted
+--     (coach_id = v_uid); rows where this user used someone else's invite
+--     have used_by nulled rather than deleted, since the invite row
+--     belongs to the inviting coach, not to this user.
 
 DROP FUNCTION IF EXISTS public.delete_my_account();
 
@@ -127,6 +166,12 @@ BEGIN
 
   -- ---- sessions, then climbs (climb_id FK direction/cascade isn't
   --      committed in sql/, so sessions goes first either way) -------------
+  -- Clear this user as the logging coach on OTHER athletes' sessions first
+  -- (sessions.logged_by, no ON DELETE clause — live FK audit above). The
+  -- athlete's own session row is untouched.
+  UPDATE public.sessions SET logged_by = NULL WHERE logged_by = v_uid;
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('sessions_logged_by_cleared', v_n);
+
   DELETE FROM public.sessions WHERE user_id = v_uid;
   GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('sessions', v_n);
 
@@ -135,12 +180,23 @@ BEGIN
   -- climb_beta_notes rows owned via the climbs just deleted are gone now
   -- (ON DELETE CASCADE) — not counted separately, there's no user_id to sum by.
 
+  -- Clear this user as the logging coach on OTHER athletes' training
+  -- sessions first (training_sessions.logged_by, same situation as
+  -- sessions.logged_by above).
+  UPDATE public.training_sessions SET logged_by = NULL WHERE logged_by = v_uid;
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('training_sessions_logged_by_cleared', v_n);
+
   DELETE FROM public.training_sessions WHERE user_id = v_uid;
   GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('training_sessions', v_n);
 
   -- ---- other athlete-owned, user_id-keyed tables ---------------------------
   DELETE FROM public.feedback WHERE user_id = v_uid;
   GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('feedback', v_n);
+
+  -- projects has no committed CREATE TABLE in sql/ (live FK audit above) —
+  -- column name taken from the live pg_constraint query.
+  DELETE FROM public.projects WHERE user_id = v_uid;
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('projects', v_n);
 
   DELETE FROM public.training_session_drafts WHERE user_id = v_uid;
   GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('training_session_drafts', v_n);
@@ -201,7 +257,39 @@ BEGIN
   DELETE FROM public.coach_pattern_tags WHERE created_by = v_uid;
   GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('coach_pattern_tags', v_n);
 
+  -- invites has no committed CREATE TABLE in sql/ (live FK audit above) —
+  -- column names taken from the live pg_constraint query. A row this user
+  -- used (signed up via someone else's invite link) has used_by nulled,
+  -- not deleted — the invite itself belongs to the inviting coach.
+  UPDATE public.invites SET used_by = NULL WHERE used_by = v_uid;
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('invites_used_by_cleared', v_n);
+
+  DELETE FROM public.invites WHERE coach_id = v_uid;
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('invites', v_n);
+
   -- custom_workouts/workout_library after assignments (see ordering note above).
+  -- Clear every NO ACTION reference INTO this user's custom_workouts rows
+  -- before deleting them (live FK audit above) — otherwise another user's
+  -- row still pointing at one of these templates would block the delete.
+  UPDATE public.custom_workouts SET assigned_by = NULL WHERE assigned_by = v_uid;
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('custom_workouts_assigned_by_cleared', v_n);
+
+  UPDATE public.assignments SET custom_workout_item_id = NULL
+   WHERE custom_workout_item_id IN (SELECT id FROM public.custom_workouts WHERE created_by = v_uid);
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('assignments_custom_workout_link_cleared', v_n);
+
+  UPDATE public.assignments SET warmup_custom_workout_item_id = NULL
+   WHERE warmup_custom_workout_item_id IN (SELECT id FROM public.custom_workouts WHERE created_by = v_uid);
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('assignments_warmup_custom_workout_link_cleared', v_n);
+
+  UPDATE public.training_sessions SET template_id = NULL
+   WHERE template_id IN (SELECT id FROM public.custom_workouts WHERE created_by = v_uid);
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('training_sessions_template_link_cleared', v_n);
+
+  UPDATE public.custom_workouts SET source_template_id = NULL
+   WHERE source_template_id IN (SELECT id FROM public.custom_workouts WHERE created_by = v_uid);
+  GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('custom_workouts_source_template_link_cleared', v_n);
+
   DELETE FROM public.custom_workouts WHERE created_by = v_uid;
   GET DIAGNOSTICS v_n = ROW_COUNT; v_counts := v_counts || jsonb_build_object('custom_workouts', v_n);
 
