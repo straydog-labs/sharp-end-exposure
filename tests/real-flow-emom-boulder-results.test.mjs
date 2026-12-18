@@ -9,8 +9,8 @@ const index = readFileSync(join(root, 'index.html'), 'utf8');
 const staging = readFileSync(join(root, 'index-staging.html'), 'utf8');
 const sw = readFileSync(join(root, 'sw.js'), 'utf8');
 assert.strictEqual(index, staging, 'index.html and index-staging.html must match');
-assert.ok(/var app_version = 'index352'/.test(index));
-assert.ok(/APP_VERSION = 'index352'/.test(sw));
+assert.ok(/var app_version = 'index353'/.test(index));
+assert.ok(/APP_VERSION = 'index353'/.test(sw));
 assert.ok(/Tap to cycle: sent, failed, clear\./.test(index));
 assert.ok(!/toggleWkBoulder/.test(index.slice(index.indexOf('function wkRenderCircuitBody'), index.indexOf('function wkRenderCheckBody'))));
 
@@ -132,6 +132,29 @@ try{
     assert.ok(!/is-failed/.test(clear.cls) && !/is-on/.test(clear.cls), clear.cls);
     assert.ok(/unmarked/.test(clear.aria), clear.aria);
     assert.strictEqual(clear.strip, '0 of 3 blocks complete');
+
+    var roundButtons = page.locator('.train-emom-round .train-section-complete');
+    assert.strictEqual(await roundButtons.count(), 2, 'round shows Mark complete at the top and after the last boulder');
+    assert.strictEqual(await roundButtons.nth(0).innerText(), 'Mark complete');
+    assert.strictEqual(await roundButtons.nth(1).innerText(), 'Mark complete');
+    await roundButtons.nth(1).click();
+    var afterBottom = await page.evaluate(function(){
+      var round = trainSessionState.blocks[0].rounds[0];
+      var btns = document.querySelectorAll('.train-emom-round .train-section-complete');
+      return {
+        round: !!round.complete,
+        count: btns.length,
+        labels: Array.from(btns).map(function(el){ return el.textContent.trim(); })
+      };
+    });
+    assert.strictEqual(afterBottom.round, true, 'the bottom button marks the round complete');
+    assert.strictEqual(afterBottom.count, 2, 'still exactly one top and one bottom button after re-render');
+    assert.deepStrictEqual(afterBottom.labels, ['Complete', 'Complete'], 'both buttons reflect the state the bottom button set');
+    await page.locator('.train-emom-round .train-section-complete').first().click();
+    var afterTop = await page.evaluate(function(){
+      return !!trainSessionState.blocks[0].rounds[0].complete;
+    });
+    assert.strictEqual(afterTop, false, 'the top button toggles the same state back off, no double-completion drift');
 
     await page.locator('.train-emom-round .train-section-complete').first().click();
     var marked = await page.evaluate(function(){

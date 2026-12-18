@@ -6537,7 +6537,7 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
 // ═══════════════════════════════════════════════════════
 
 // ── SUPABASE CONFIG ──────────────────────────────────
-var app_version = 'index352'; // keep in sync with APP_VERSION in sw.js
+var app_version = 'index353'; // keep in sync with APP_VERSION in sw.js
 var WK_LS_KEY = 'see_wk';
 function isWkOn(){
   // Everyone gets the new builder and the awareness prompt. URL params are ignored.
@@ -17381,6 +17381,7 @@ function wkRenderEmomBody(b, compact){
     } else if(doneR && rst.phase === 'Done' && Number(restSec) > 0 && !round.rest_skipped){
       restHtml = '<div class="train-emom-rest" data-emom-rest-wrap="'+escTrainHtml(b.id)+'-'+ri+'" data-emom-rest-phase="Done">Rest over</div>';
     }
+    var completeBtnHtml = '<button type="button" class="train-section-complete'+(doneR?' on':'')+'" onclick="toggleTrainEmomRoundComplete(\''+b.id+'\','+ri+')">'+(doneR?'Complete':'Mark complete')+'</button>';
     var inner = (round.boulders || []).map(function(bo, i){
       bo = bo || {};
       var bid = wkEscId(bo.id || ('i'+i));
@@ -17391,6 +17392,9 @@ function wkRenderEmomBody(b, compact){
         + '<input id="tb-'+b.id+'-r'+ri+'-b'+i+'" value="'+escTrainHtml(bo.text||'')+'" placeholder="Boulder '+(i+1)+'" style="flex:1;min-width:0;margin:0;background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:10px 12px;font-family:inherit;font-size:14px;box-sizing:border-box;">'
         + '</div>';
     }).join('');
+    if(compact && (round.boulders || []).length){
+      inner += '<div class="train-emom-round-complete-bottom" style="margin-top:8px;">'+completeBtnHtml+'</div>';
+    }
     if(!compact){
       inner += '<button type="button" class="train-add-affordance" onclick="trainAddEmomBoulder(\''+b.id+'\','+ri+')" style="margin-bottom:8px;">+ Boulder</button>'
         + restFieldHtml('Rest after round', 'tb-'+b.id+'-r'+ri+'-rest', restSec);
@@ -17406,7 +17410,7 @@ function wkRenderEmomBody(b, compact){
       + ((!compact && rounds.length > 1)
         ? '<button type="button" class="wk-round-remove'+((wkRoundArm && wkRoundArm.key === b.id+':'+ri && (Date.now() - wkRoundArm.at) < 8000)?' armed':'')+'" onclick="wkRemoveEmomRound(\''+b.id+'\','+ri+')">'+((wkRoundArm && wkRoundArm.key === b.id+':'+ri && (Date.now() - wkRoundArm.at) < 8000)?'Confirm remove round':'Remove round')+'</button>'
         : '')
-      + '<button type="button" class="train-section-complete'+(doneR?' on':'')+'" onclick="toggleTrainEmomRoundComplete(\''+b.id+'\','+ri+')">'+(doneR?'Complete':'Mark complete')+'</button>'
+      + completeBtnHtml
       + '</div>'
       + inner
       + restHtml
