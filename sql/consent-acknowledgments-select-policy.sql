@@ -25,6 +25,17 @@
 -- impersonating a role):
 --   select * from public.consent_acknowledgments where user_id = auth.uid();
 -- should return that user's own rows, and nobody else's.
+--
+-- No uniqueness constraint on (user_id, version) by design. acknowledgeConsent()
+-- retries by inserting again on any failure, including one where the insert
+-- actually succeeded server-side but the success response never reached the
+-- client (a dropped connection right after the write). A unique constraint
+-- would turn that retry into a 409, which looks like just another failure to
+-- sbFailed(), so the user would be stuck on "Could not save, try again"
+-- forever despite already having a row. A harmless duplicate row (both rows
+-- still prove this account accepted this version) is a better failure mode
+-- than that. Two near-simultaneous accept taps can produce duplicate rows;
+-- index.html does not depend on them being deduplicated.
 
 drop policy if exists "consent_acknowledgments_select_own" on public.consent_acknowledgments;
 create policy "consent_acknowledgments_select_own"
@@ -32,13 +43,3 @@ create policy "consent_acknowledgments_select_own"
   for select
   to authenticated
   using (auth.uid() = user_id);
-
--- Optional, recommended: without this, two near-simultaneous accept taps
--- (a double tap, or two tabs open to screen-consent at once) could each pass
--- the "no row yet" check before either insert lands, producing two rows for
--- the same user and version. That is harmless to the per-account fix itself
--- (both rows still prove this account accepted this version), just untidy.
--- index.html does not depend on this index existing; it is safe to apply
--- later, or never.
-create unique index if not exists consent_acknowledgments_user_version_idx
-  on public.consent_acknowledgments (user_id, version);
