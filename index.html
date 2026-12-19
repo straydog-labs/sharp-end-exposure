@@ -2337,7 +2337,11 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
 <!-- ═══════════════════════════════════════
      CONSENT / DISCLAIMER — screen-consent
      Gated by routeOnLoad() (see_consent_v1 in localStorage) before
-     screen-auth/screen-baseline/screen-sessions are ever reached. Button tap
+     screen-auth/screen-baseline/screen-sessions are ever reached. For a
+     signed-in user that local flag is only a fast first pass — a server
+     check (hasServerConsentForCurrentVersion()) can still route back here if
+     this account has no consent_acknowledgments row at the current
+     CONSENT_VERSION, even on a device that has consented before. Button tap
      (acknowledgeConsent()) is the only exit — no skip, no auto-dismiss.
      Same dark theme as the rest of the app (build 172) — the earlier
      separate light "legal" treatment was rejected. No animation on this
@@ -2366,12 +2370,14 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
       <div style="display:flex;gap:10px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:2px;"><polyline points="20 6 9 17 4 12"/></svg><span style="font-size:13.5px;line-height:1.5;color:var(--text);">I agree to SEE's <a href="/sharp-end-exposure/terms.html" target="_blank" style="color:var(--accent);">Terms of Service</a> and <a href="/sharp-end-exposure/privacy.html" target="_blank" style="color:var(--accent);">Privacy Policy</a></span></div>
     </div>
 
+    <div id="consent-error" style="display:none;font-size:13px;color:#e84444;margin-bottom:10px;text-align:center;"></div>
+
     <button onclick="acknowledgeConsent()" id="consent-accept-btn"
       style="width:100%;background:var(--accent);border:none;border-radius:var(--r-lg);color:#fff;font-family:'Space Grotesk',sans-serif;font-size:16px;font-weight:700;padding:16px;cursor:pointer;-webkit-tap-highlight-color:transparent;">
       I understand, let's climb
     </button>
 
-    <div style="text-align:center;font-size:11px;color:var(--muted2);margin-top:12px;">SEE beta · Terms last updated July 2026</div>
+    <div style="text-align:center;font-size:11px;color:var(--muted2);margin-top:12px;">SEE beta · Terms last updated December 2026</div>
 
   </div>
 </div>
@@ -6544,7 +6550,12 @@ html.see-update-open .screen.active.log-flow-screen{height:calc(var(--log-flow-s
 // ═══════════════════════════════════════════════════════
 
 // ── SUPABASE CONFIG ──────────────────────────────────
-var app_version = 'index354'; // keep in sync with APP_VERSION in sw.js
+var app_version = 'index355'; // keep in sync with APP_VERSION in sw.js
+// Bump this when the terms and privacy text changes materially. A user who
+// accepted an older version is asked again. Keep the consent screen caption
+// ("Terms last updated ...") and the "Last updated" lines in privacy.html
+// and terms.html in sync with the date this is bumped to.
+var CONSENT_VERSION = '2026-12-18';
 var WK_LS_KEY = 'see_wk';
 function isWkOn(){
   // Everyone gets the new builder and the awareness prompt. URL params are ignored.
@@ -6667,6 +6678,17 @@ function applyAuthStateChange(event, session){
       }
       // Check Supabase for existing baseline tied to this user_id
       (async function(){
+        // Per-account consent: the local flag says this device has consented
+        // before, but not necessarily this account, and not necessarily to
+        // the current CONSENT_VERSION. Confirm against the server before
+        // trusting it.
+        var consentUid = session && session.user ? session.user.id : null;
+        if(!(await hasServerConsentForCurrentVersion(consentUid))){
+          flushPendingProfile();
+          showScreen('screen-consent');
+          _authRoutingResolve();
+          return;
+        }
         await flushPendingProfile();
         await redeemPendingInvite();
         var finishSignedInRoute = async function(){
@@ -32207,6 +32229,16 @@ function clearAuthError(){
   if(el){ el.textContent = ''; el.style.display = 'none'; }
 }
 
+function showConsentError(msg){
+  var el = document.getElementById('consent-error');
+  if(el){ el.textContent = msg; el.style.display = 'block'; }
+}
+
+function clearConsentError(){
+  var el = document.getElementById('consent-error');
+  if(el){ el.textContent = ''; el.style.display = 'none'; }
+}
+
 
 var SEE_PENDING_INVITE_KEY = 'see_pending_invite';
 var INVITE_USED_MSG = 'That invite link looks like it\'s already been used.';
@@ -33044,6 +33076,13 @@ async function routeOnLoad(){
       window._authToken = session ? session.access_token : null;
       if(session){
         try{ pullTrainDraftFromServer(); }catch(e){}
+        // Per-account consent: this device's local flag can be stale (a
+        // different account, or an older CONSENT_VERSION) — confirm against
+        // the server before skipping screen-consent for a signed-in user.
+        if(!(await hasServerConsentForCurrentVersion(session.user && session.user.id))){
+          showScreen('screen-consent');
+          return;
+        }
         // Authenticated - go to Home
         await redeemPendingInvite();
         var finishLoadRoute = function(){
@@ -33095,24 +33134,44 @@ async function routeOnLoad(){
   }
 }
 
-// Consent screen's only exit. Writes the local flag first (so a page refresh
-// mid-flow doesn't re-show consent), records a server-side acknowledgment for
-// signed-in users, then re-runs routeOnLoad() to resume normal boot — that
-// function already owns the auth/baseline branching, so this just re-enters
-// it rather than duplicating the branch logic here.
-function acknowledgeConsent(){
-  var record = {acknowledged:true, version:'1.0', timestamp:new Date().toISOString()};
-  try{ localStorage.setItem('see_consent_v1', JSON.stringify(record)); }catch(e){}
-  // Anonymous/guest users are skipped here — consent_acknowledgments RLS
-  // requires a real user_id match, so an anonymous insert would just fail
-  // (same reasoning as the falls-table guard elsewhere in this file).
-  if(window._authUser && window._authUser.id){
-    sbI('consent_acknowledgments', {
-      user_id: window._authUser.id,
-      version: record.version,
-      acknowledged_at: record.timestamp
-    });
+// Server-side truth for "has this account accepted the current terms and
+// privacy text", independent of this device's local see_consent_v1 flag.
+// Returns false (show the screen again) on a query failure too, rather than
+// risk skipping consent on an error.
+async function hasServerConsentForCurrentVersion(uid){
+  if(!uid) return false;
+  var rows = await sbS('consent_acknowledgments', 'select=user_id&user_id=eq.'+uid+'&version=eq.'+encodeURIComponent(CONSENT_VERSION)+'&limit=1');
+  return Array.isArray(rows) && rows.length > 0;
+}
+
+// Consent screen's only exit. Anonymous/guest users are local only —
+// consent_acknowledgments RLS requires a real user_id match, so an anonymous
+// insert would just fail (same reasoning as the falls-table guard elsewhere
+// in this file) — and route on immediately, same as before. Signed-in users
+// must have the insert succeed before the local flag is written and the
+// screen is left: a failed save keeps the user here with a retry, instead of
+// silently recording consent only on this device (the bug this replaces).
+async function acknowledgeConsent(){
+  var record = {acknowledged:true, version:CONSENT_VERSION, timestamp:new Date().toISOString()};
+  if(!(window._authUser && window._authUser.id)){
+    try{ localStorage.setItem('see_consent_v1', JSON.stringify(record)); }catch(e){}
+    routeOnLoad();
+    return;
   }
+  clearConsentError();
+  var btn = document.getElementById('consent-accept-btn');
+  if(btn){ btn.disabled = true; btn.style.opacity = '.7'; btn.textContent = 'Saving...'; }
+  var saved = await sbI('consent_acknowledgments', {
+    user_id: window._authUser.id,
+    version: record.version,
+    acknowledged_at: record.timestamp
+  });
+  if(btn){ btn.disabled = false; btn.style.opacity = '1'; btn.textContent = "I understand, let's climb"; }
+  if(sbFailed(saved)){
+    showConsentError('Could not save, try again');
+    return;
+  }
+  try{ localStorage.setItem('see_consent_v1', JSON.stringify(record)); }catch(e){}
   routeOnLoad();
 }
 

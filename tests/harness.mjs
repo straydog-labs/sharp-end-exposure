@@ -194,6 +194,14 @@ export async function withPage(browser, port, opts, fn){
     if(method === 'GET' && url.indexOf('/rest/v1/coach_flags') !== -1){
       return fulfillJson(route, 200, [{ is_coach: true, user_id: COACH_ID }]);
     }
+    // Default: this signed-in test user already has a consent_acknowledgments
+    // row, so routeOnLoad()'s per-account check (hasServerConsentForCurrentVersion)
+    // does not redirect every other signed-in test to screen-consent. A test
+    // that specifically exercises the consent flow overrides this via its own
+    // opts.stub, which runs before this default (see tests/real-flow-consent-per-account.test.mjs).
+    if(method === 'GET' && url.indexOf('/rest/v1/consent_acknowledgments') !== -1){
+      return fulfillJson(route, 200, [{ user_id: opts.userId || USER_ID, version: 'test' }]);
+    }
     if(method === 'POST' && url.indexOf('/rest/v1/rpc/') !== -1){
       return fulfillJson(route, 200, { ok: false });
     }
